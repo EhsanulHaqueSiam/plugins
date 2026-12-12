@@ -83,6 +83,55 @@ export function maskedPair(part: string): string {
   return part;
 }
 
+const NETWORK_SCHEMES = new Set(["http", "https", "ws", "wss"]);
+const SECRET_PATH_MARKERS = new Set([
+  "reset",
+  "reset-password",
+  "password-reset",
+  "invite",
+  "invitations",
+  "token",
+  "tokens",
+  "magic",
+  "magic-link",
+  "verify",
+  "confirm",
+  "activate",
+  "unsubscribe",
+]);
+
+function isSecretPathSegment(segment: string, prev: string): boolean {
+  if (!segment) return false;
+  if (secretLike(segment)) return true;
+  if (!SECRET_PATH_MARKERS.has(prev.toLowerCase())) return false;
+  return codePointCount(segment) >= 8 && hasDigit(segment) && /[A-Za-z]/.test(segment);
+}
+
+function maskedPathQueryFragment(parts: SplitResult, maskPathTokens = false): string {
+  const segments = parts.path.split("/");
+  const path = segments
+    .map((segment, idx) => {
+      const prev = idx > 0 ? (segments[idx - 1] as string).split(";")[0] ?? "" : "";
+      return segment
+        .split(";")
+        .map((part, at) => (at === 0 ? (maskPathTokens && isSecretPathSegment(part, prev) ? "…" : part) : maskedPair(part)))
+        .join(";");
+    })
+    .join("/");
+  const query = parts.query.split("&").filter((part) => part).map(maskedPair).join("&");
+  const fragment = fullyUnquoted(parts.fragment).includes("=") ? "…" : parts.fragment;
+  return path + (query ? `?${query}` : "") + (fragment ? `#${fragment}` : "");
+}
+
+function maskedNetloc(raw: string): string | null {
+  const port = portOrError(raw);
+  if (port === undefined) return null;
+  let netloc = hostnameOf(raw) ?? "";
+  if (netloc.includes(":")) netloc = `[${netloc}]`;
+  if (port !== null) netloc += `:${port}`;
+  return netloc;
+}
+
 export function maskedUrl(input: string): string {
   const url = redact(input);
   const parts = splitOrNull(url);
@@ -92,10 +141,23 @@ export function maskedUrl(input: string): string {
   if (netloc.includes(":")) netloc = `[${netloc}]`;
   const port = portOf(parts.netloc);
   if (port !== null) netloc += `:${port}`;
-  const path = parts.path.split("/").map((segment) => segment.split(";").map((part, at) => (at === 0 ? part : maskedPair(part))).join(";")).join("/");
-  const query = parts.query.split("&").filter((part) => part).map(maskedPair).join("&");
-  const fragment = fullyUnquoted(parts.fragment).includes("=") ? "…" : parts.fragment;
-  return `${parts.scheme}://${netloc}${path}` + (query ? `?${query}` : "") + (fragment ? `#${fragment}` : "");
+  return `${parts.scheme}://${netloc}${maskedPathQueryFragment(parts)}`;
+}
+
+export function maskNetworkUrl(input: string): string {
+  const url = redact(input);
+  const parts = splitOrNull(url);
+  if (parts === null) return "(unparseable URL)";
+  const scheme = parts.scheme.toLowerCase();
+  if (!scheme) {
+    if (!parts.netloc) return maskedPathQueryFragment(parts, true);
+    const netloc = maskedNetloc(parts.netloc);
+    return netloc === null ? "(unparseable URL)" : `//${netloc}${maskedPathQueryFragment(parts, true)}`;
+  }
+  if (!NETWORK_SCHEMES.has(scheme)) return !parts.query && !parts.fragment ? url : `${parts.scheme}:…`;
+  const netloc = maskedNetloc(parts.netloc);
+  if (netloc === null) return "(unparseable URL)";
+  return `${parts.scheme}://${netloc}${maskedPathQueryFragment(parts, true)}`;
 }
 
 export function stripInlineRefs(text: string): string {
