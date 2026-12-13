@@ -15,6 +15,7 @@ export const WORLD_NAME = "ardia-browse";
 export const LIVE_WAIT = 0.5;
 export const CRASH_PROBE = 5.0;
 export const BUSY_PROBE = 3.0;
+const SCRIPT_INPUT_ACK = 5.0;
 export const DIALOG_ENABLE_WAIT = 1.5;
 export const BUSY_MEMORY = 120.0;
 export const HIDDEN_TAB =
@@ -494,7 +495,8 @@ export class Page {
     options.guard?.();
     if (this.session !== top) throw new BrowseError(DETACHED, null, "tab_detached");
     if (session !== top && !this.oopifs.has(session)) throw new BrowseError(FRAME_GONE, null, "frame_gone");
-    const timeout = options.timeout ?? 30;
+    const limit = options.timeout ?? 30;
+    const timeout = options.inputEvent && this.state.scriptsRunning > 0 ? Math.min(limit, SCRIPT_INPUT_ACK) : limit;
     const dropped = new AbortController();
     this.calls.add(dropped);
     const unknown = Boolean(options.inputEvent || options.mutation || isMutation(method));

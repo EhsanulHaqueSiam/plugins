@@ -209,6 +209,50 @@ describe("script actions take Playwright's { timeout }", () => {
     }
   });
 
+  test("an unanswered script input has a short acknowledgement budget without shortening cleanup or unrelated reads", async () => {
+    const { state, browser } = rig();
+    const page = await state.page();
+    const waits: (number | null | undefined)[] = [];
+    browser.send = async (_method, _params, options) => {
+      waits.push(options?.timeout);
+      return {};
+    };
+    state.scriptsRunning += 1;
+    await page.send("Input.insertText", { text: "x" }, { inputEvent: true });
+    await page.send("Input.dispatchMouseEvent", {}, { inputEvent: true, timeout: 60 });
+    await page.send("Input.dispatchKeyEvent", {}, { inputEvent: true, timeout: 2 });
+    await page.send("Page.getFrameTree");
+    state.scriptsRunning -= 1;
+    await page.send("Input.insertText", { text: "x" }, { inputEvent: true });
+    expect(waits).toEqual([5, 5, 2, 30, 30]);
+  });
+
+  test("keyboard, mouse and scroll actions carry their own deadlines to the command", async () => {
+    const { calls, restore } = recordCalls();
+    try {
+      await run([
+        'await page.keyboard.insertText("x", { timeout: 250 })',
+        'await page.keyboard.press("Enter", { timeout: 300 })',
+        'await page.keyboard.type("text", { timeout: 400 })',
+        'await page.mouse.click(1, 2, { timeout: 500 })',
+        'await page.mouse.wheel(0, 100, { timeout: 600 })',
+        'await page.scroll("down", 100, { timeout: 700 })',
+        'await page.keyboard.press("Enter")',
+      ].join("; "));
+      expect(calls.map(({ argv, timeout, step }) => [argv[0], timeout, step])).toEqual([
+        ["keyboard", 250, 250],
+        ["press", 300, 300],
+        ["keyboard", 400, 400],
+        ["mouse", 500, 500],
+        ["mouse", 600, 600],
+        ["scroll", 700, 700],
+        ["press", undefined, undefined],
+      ]);
+    } finally {
+      restore();
+    }
+  });
+
   test("a timeout that isn't a positive number of milliseconds up to 10 minutes is a TypeError, and nothing runs", async () => {
     const { calls, restore } = recordCalls();
     try {
@@ -221,14 +265,19 @@ describe("script actions take Playwright's { timeout }", () => {
       expect(String(locator)).toBe("TypeError: page.fill() takes timeout as milliseconds above 0 and up to 600000, not -1");
       const unknown = await run('try { await page.click("#a", { force: true }); return "ran"; } catch (e) { return e.message; }');
       expect(calls).toEqual([]);
-      const untimed = await run('await page.keyboard.press("Enter", { timeout: 0 }); await page.mouse.wheel(0, 100, { timeout: "5s" }); await page.scroll("down", 100, { timeout: 0 }); return "ran";');
-      expect(untimed).toBe("ran");
-      expect(calls.map((call) => [call.argv[0], call.timeout])).toEqual([
-        ["press", undefined],
-        ["mouse", undefined],
-        ["scroll", undefined],
-      ]);
-      calls.length = 0;
+      const invalid = await run(`
+        const errors = [];
+        for (const act of [
+          () => page.keyboard.press("Enter", { timeout: 0 }),
+          () => page.mouse.wheel(0, 100, { timeout: "5s" }),
+          () => page.scroll("down", 100, { timeout: 0 }),
+        ]) {
+          try { await act(); } catch (e) { errors.push(e.name); }
+        }
+        return errors;
+      `);
+      expect(invalid).toEqual(["TypeError", "TypeError", "TypeError"]);
+      expect(calls).toEqual([]);
       expect(String(unknown)).toBe("page.click() doesn't take force; it takes newTab, button, within, position, timeout, receipt");
       expect(calls).toEqual([]);
     } finally {

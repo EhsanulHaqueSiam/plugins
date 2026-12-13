@@ -484,7 +484,7 @@ export class Daemon {
       return;
     }
     if (this.state.connected) {
-      if (this.pending === 0 && !this.lock.locked && this.leases().size === 0 && !this.state.holding() && now - this.last > this.connectedIdle) {
+      if (this.pending === 0 && now - this.last > this.connectedIdle && !this.lock.locked && this.leases().size === 0 && !this.state.holding()) {
         await this.lock.acquire();
         try {
           if (this.pending === 0 && this.leases().size === 0 && !this.state.holding()) await this.state.disconnect();
@@ -530,7 +530,7 @@ export class Daemon {
   }
 
   private async renewHolds(): Promise<void> {
-    if (this.stopping) return;
+    if (this.stopping || (this.holdsOf === null && this.state.usedAt.size === 0 && this.state.created.size === 0)) return;
     const now = monotonic();
     const recent = recentlyUsed(this.state.usedAt, now, [...this.active].map((task) => task.startedAt));
     for (const target of this.state.usedAt.keys()) if (!recent.includes(target)) this.state.usedAt.delete(target);

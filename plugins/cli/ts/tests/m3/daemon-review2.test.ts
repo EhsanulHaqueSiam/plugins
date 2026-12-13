@@ -265,6 +265,33 @@ describe("temporary tabs", () => {
   });
 });
 
+test("idle ticks defer lease enumeration and skip empty tab holds", async () => {
+  const daemon = inProcess(fresh(), "idle");
+  daemon.last = 100;
+  daemon.state.browser = { alive: true, link: null } as never;
+  const scans: string[] = [];
+  daemon.leases = () => {
+    scans.push("leases");
+    return new Set(["keep"]);
+  };
+  daemon.state.unrecordedCreated = () => {
+    scans.push("created");
+    return [];
+  };
+  try {
+    await daemon.idleTick(daemon.last + daemon.connectedIdle);
+    await daemon.watchTick();
+    expect(scans).toEqual([]);
+    daemon.state.created.add("t1");
+    await daemon.idleTick(daemon.last + daemon.connectedIdle + 1);
+    await daemon.watchTick();
+    expect(scans).toEqual(["leases", "created"]);
+  } finally {
+    closeFd(daemon.lockFd);
+    closeFd(daemon.dirFd);
+  }
+});
+
 describe("the spawn's endpoint variables", () => {
   const base = () => {
     const found = config("/tmp/x", "s");
@@ -278,15 +305,15 @@ describe("the spawn's endpoint variables", () => {
       const { config: folded, env } = daemonEnvironment(base(), { ARDIA_PORT: given, ARDIA_CDP_URL: "ws://127.0.0.1:1/devtools/browser/q?token=T0KENT0KENT0KEN" });
       expect(folded.get("port")).toBe(port);
       expect(folded.get("ws")).toBeNull();
-      expect(Object.keys(env)).toEqual([]);
+      expect(env).toEqual({ BUN_GC_TIMER_INTERVAL: "30000" });
     }
   });
 
   test("an invalid ARDIA_PORT stays an error even with ARDIA_CDP_URL set", () => {
-    const { config: folded, env } = daemonEnvironment(base(), { ARDIA_PORT: "nine", ARDIA_CDP_URL: "ws://127.0.0.1:1/devtools/browser/q?token=T0KENT0KENT0KEN" });
+    const { config: folded, env } = daemonEnvironment(base(), { BUN_GC_TIMER_INTERVAL: "5000", ARDIA_PORT: "nine", ARDIA_CDP_URL: "ws://127.0.0.1:1/devtools/browser/q?token=T0KENT0KENT0KEN" });
     expect(folded.get("ws")).toBeNull();
     expect(folded.get("port")).toBeNull();
-    expect(env).toEqual({ ARDIA_PORT: "nine" });
+    expect(env).toEqual({ BUN_GC_TIMER_INTERVAL: "5000", ARDIA_PORT: "nine" });
   });
 });
 

@@ -46,6 +46,7 @@ test("one control link carries several calls on one connection and says when it 
     const id = request["id"];
     if (request["method"] === "hello") return [JSON.stringify({ id, result: { app: "Ardia", protocol: 4 } })];
     if (request["method"] === "devtools.logpoint") return [JSON.stringify({ id, result: { id: "lp-7", label: "[logpoint lp-7]", matchedScript: "https://site/app.js" } })];
+    if (request["method"] === "devtools.never") return [];
     if (request["method"] === "devtools.styles") return [JSON.stringify({ id, error: { code: "failed", message: "This Ardia can't open a DevTools inspection session on a tab yet." } })];
     return [JSON.stringify({ id, error: { code: "unknown_method", message: "unknown method" } })];
   });

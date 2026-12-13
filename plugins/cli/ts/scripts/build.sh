@@ -100,6 +100,7 @@ build_id="$version+$sources"
 perl -0777 -pi -e 'for my $name (qw(BUN_BE_BUN BUN_OPTIONS BUN_INSPECT BUN_INSPECT_CONNECT_TO BUN_INSPECT_NOTIFY BUN_INSPECT_PRELOAD)) {
   (my $unmatchable = $name) =~ s/^BUN_/BUN=/;
   my $count = s/\x00\Q$name\E\x00/\x00$unmatchable\x00/g;
+  $count += s/(?<=BUN_INSPECT_CONNECT_TO)\Q$name\E(?=BUN_INSPECT_PRELOAD)/$unmatchable/g if $name eq "BUN_INSPECT_NOTIFY";
   die "build.sh: Bun reads $name in $count places, not 1: check the runtime-switch seal against this Bun\n" unless $count == 1;
 }' "$bun_out"
 if [ -n "$bun_only" ]; then

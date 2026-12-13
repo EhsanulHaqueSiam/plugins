@@ -1302,11 +1302,13 @@ still cleaned up when it lands, as for any command.
 `page.evaluate` counts as a read: an `evaluate` that changes the page should be awaited on its own, not inside
 `Promise.all`. A script has exactly the authority of the `ardia browse` commands it calls, no more: `screenshot` and
 `pdf` write the files it names and `read --http` fetches through the daemon, as they do from a shell. Actions made through `page` (`click`, `fill`, `type`, `press`, `select`,
-`check`, `uncheck`, `hover`, `focus`, `dblclick`, `keyboard`, `scroll`) wait for the page to settle (network and the
+`check`, `uncheck`, `hover`, `focus`, `dblclick`, `keyboard`, `mouse`, `scroll`) wait for the page to settle (network and the
 DOM's reaction) but skip the change report's snapshots and text; pass `{receipt: true}` as their last argument for the
 report. They also take Playwright's `{timeout: ms}` (on `page.*` and on locators; above 0 and up to 600000): the action
 waits that long for its element to appear (3 s without it; with `within` the element is matched at once, as before), and it is the step's deadline for what the command waits
-on; any other value throws a TypeError before anything runs. `browse('click', …)` is the command as typed, with its report. `page.evaluate(fn, ...args)` (also `page.eval`)
+on. An invalid timeout throws a TypeError before anything runs. During a script, a single CDP input event has up to
+5 s for its acknowledgement, even when the whole action has longer. If the browser never acknowledges it, the
+script reports an unknown outcome and does not retry the input. `browse('click', …)` is the command as typed, with its report. `page.evaluate(fn, ...args)` (also `page.eval`)
 is `eval` of `(fn)(...args)` in the page's main world, the arguments JSON. `page.$eval(sel, fn, ...args)` calls `fn`
 with the first match (failing when none matches) and `page.$$eval(sel, fn, ...args)` with an array of every match;
 their selector is written into the expression as a literal, so `eval`'s quoting repair fixes an unquoted attribute
@@ -3034,7 +3036,7 @@ ignored), which brings the agent skill copies up to date.
 `ardia-cli-<version>-<platform>.tar.gz` and its `.sha256` (`sha256sum` format). The platform defaults to the host's
 and must be the host's, since the build runs what it made. It holds three files:
 
-- `bin/ardia`, the TypeScript command (`ts/src`) compiled by Bun 1.3.14 into one executable (`bun build --compile
+- `bin/ardia`, the TypeScript command (`ts/src`) compiled by Bun 1.4.5 into one executable (`bun build --compile
   --minify`, with `.env`, `bunfig.toml`, `tsconfig.json` and `package.json` autoloading off, so the folder it runs in
   never changes it). axe-core and every other asset are embedded in it;
 - `bin/ardia-libc.so`, the Node-API addon (`ts/native/ardia-libc.c`) for the libc calls Bun lacks. `bin/ardia` loads it
@@ -3044,7 +3046,7 @@ and must be the host's, since the build runs what it made. It holds three files:
   `@esbuild/linux-x64` tarball, its version, sha256 and npm's sha512 pinned in the script, cached in
   `~/Library/Caches/ardia-cli-build` on macOS and `${XDG_CACHE_HOME:-~/.cache}/ardia-cli-build` on Linux);
 
-plus an empty `.leases/` for `install.sh`. It needs Bun 1.3.14 and a C compiler (`xcrun clang`, or `cc` on Linux).
+plus an empty `.leases/` for `install.sh`. It needs Bun 1.4.5 and a C compiler (`xcrun clang`, or `cc` on Linux).
 
 `plugins/cli/build.sh <out dir>` builds the plugin folder Ardia bundles (`<out dir>/cli`: the tarball's tree without
 `.leases`, with `plugin.json` and, once `plugins/cli/main` exists, the manifest-v2 `dist/main.js` built from it), checks
