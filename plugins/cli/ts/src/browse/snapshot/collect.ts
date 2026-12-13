@@ -585,7 +585,11 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item:
 }
 
 export async function stitchFrames(page: Page, nodes: Node[], frame: string, prober: Prober | null = null, sink: CollectSink | null = null): Promise<Stitched> {
-  let frontier: Node[] = [...walk(nodes)].filter((node) => (node.role === "Iframe" || node.role === "iframe") && node.backend !== null);
+  let frontier: Node[] = [];
+  for (const node of walk(nodes)) {
+    if ((node.role === "Iframe" || node.role === "iframe") && node.backend !== null) frontier.push(node);
+  }
+  if (!frontier.length) return { oopifs: 0, frames: 0 };
   const seen = new Set<string>([frame]);
   let crossings = 0;
   let stitched = 0;
@@ -964,22 +968,32 @@ export const DIALOG_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog
 
 export function dialogScopes(nodes: readonly Node[]): Map<Node, string> {
   const scopes = new Map<Node, string>();
-  const visit = (list: readonly Node[], here: readonly string[]) => {
+  const visit = (list: readonly Node[], here: readonly string[], scope: string) => {
     for (const node of list) {
-      scopes.set(node, JSON.stringify(here));
-      visit(node.children, DIALOG_ROLES.has(node.role) ? [...here, `${node.role}#${node.frame ?? ""}#${node.backend ?? "?"}:${node.name}`] : here);
+      scopes.set(node, scope);
+      if (!node.children.length) continue;
+      if (DIALOG_ROLES.has(node.role)) {
+        const inner = [...here, `${node.role}#${node.frame ?? ""}#${node.backend ?? "?"}:${node.name}`];
+        visit(node.children, inner, JSON.stringify(inner));
+      } else visit(node.children, here, scope);
     }
   };
-  visit(nodes, []);
+  visit(nodes, [], "[]");
   return scopes;
 }
 
 export function refsOf(state: Refs, page: Page, nodes: readonly Node[], wholePage = true): Ref[] {
-  const placed = walkInContext(nodes).filter(([node]) => node.ref && node.backend !== null);
+  const all = walkInContext(nodes);
+  const placed = all.filter(([node]) => node.ref && node.backend !== null);
   const scopes = dialogScopes(nodes);
-  const counts = new Map<string, number>();
-  const keyOf = (node: Node) => JSON.stringify([node.role, node.name]);
-  for (const node of walk(nodes)) if ((node.ref || node.boxless) && node.backend !== null) counts.set(keyOf(node), (counts.get(keyOf(node)) ?? 0) + 1);
+  const counts = new Map<string, Map<string, number>>();
+  for (const [node] of all) {
+    if ((!node.ref && !node.boxless) || node.backend === null) continue;
+    let names = counts.get(node.role);
+    if (!names) counts.set(node.role, names = new Map());
+    names.set(node.name, (names.get(node.name) ?? 0) + 1);
+  }
+  const isUnique = (node: Node) => counts.get(node.role)?.get(node.name) === 1;
   const ancestries = new Map(wholePage ? placed.map(([node]) => [node, ancestryOf(node)] as const) : []);
   if (wholePage) {
     const seen = new Map<string, Set<number>>();
@@ -989,12 +1003,12 @@ export function refsOf(state: Refs, page: Page, nodes: readonly Node[], wholePag
       seen.set(frame, here);
       for (const backend of backends) if (backend !== null) here.add(backend);
     };
-    for (const node of walk(nodes)) note(node.frame, [node.backend]);
+    for (const [node] of all) note(node.frame, [node.backend]);
     for (const [node] of placed) note(node.frame, ancestries.get(node) ?? []);
     for (const [frame, backends] of seen) state.noteSeen(page, frame, backends);
-    for (const node of walk(nodes)) {
+    for (const [node] of all) {
       const known = node.boxless && node.backend !== null ? state.knownRef(page, node.frame as string, node.backend) : null;
-      if (known !== null) known.unique = counts.get(keyOf(node)) === 1;
+      if (known !== null) known.unique = isUnique(node);
     }
   }
   return placed.map(([node, here]) => {
@@ -1003,7 +1017,7 @@ export function refsOf(state: Refs, page: Page, nodes: readonly Node[], wholePag
     let scope: string;
     let ancestors: readonly number[];
     if (wholePage) {
-      unique = counts.get(keyOf(node)) === 1;
+      unique = isUnique(node);
       context = here;
       scope = scopes.get(node) ?? "[]";
       ancestors = ancestries.get(node) ?? [];
