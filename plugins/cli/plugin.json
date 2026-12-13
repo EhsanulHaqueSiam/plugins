@@ -16,7 +16,7 @@
         "name": "ardia",
         "path": "bin/ardia",
         "claim": true,
-        "example": "ardia tabs",
+        "example": "ardia browse script --close -e \"return await withTab('https://example.com', p => p.title())\"",
         "afterUpdate": [
           [
             "skills",

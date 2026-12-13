@@ -3,7 +3,7 @@ import { alignLeft, codePointCount } from "./util/codepoints.ts";
 import { isWhitespace, strip } from "./util/space.ts";
 
 const DESCRIPTION =
-  "Control a running Ardia from the terminal. Use `ardia repl` or `ardia browse` for the browser (ardia browse --help), `ardia computer` for native Mac apps (ardia computer --help), and `ardia --skill` for the agent skill.";
+  "Control a running Ardia from the terminal. Use `ardia browse script` or `ardia browse` for the browser (ardia browse --help), `ardia computer` for native Mac apps (ardia computer --help), and `ardia --skill` for the agent skill.";
 
 const EPILOG = `Shared options go before or after the command (a flag wins over its env var):
   --port N        plain DevTools server on 127.0.0.1:N ($ARDIA_PORT)
@@ -12,14 +12,14 @@ const EPILOG = `Shared options go before or after the command (a flag wins over 
   --timeout S     and --json
 
 Examples:
-  ardia repl --close -e "return await withTab('https://example.com', (p) => p.read())"
+  ardia browse script --close -e "return await withTab('https://example.com', p => p.title())"
   ardia browse here
   ardia tabs --json
   ardia call run -p command=newTab
 `;
 
 const CORE_COMMANDS: [string, string][] = [
-  ["browse", "drive the browser (ardia browse --help; repl for multi-step JS)"],
+  ["browse", "drive the browser (ardia browse --help; script for multi-step JS)"],
   ["computer", "operate native Mac apps through the bundled cua-driver (ardia computer --help)"],
   ["tabs", "list and organize tabs"],
   ["notes", "read and write per-site notes (ardia notes --help)"],
@@ -45,7 +45,7 @@ const MORE_COMMANDS: [string, string][] = [
   ["scripts", "write, test and install userscripts"],
   ["theme", "make, pick, edit and check themes"],
   ["plugins", "install, list and manage plugins"],
-  ["guide", "print a bundled reference guide (ardia guide repl)"],
+  ["guide", "print a bundled reference guide (ardia guide script)"],
   ["feedback", "report a problem or idea to Ardia's developer (agents welcome)"],
   ["star", "star the Ardia repo on GitHub, only after the user says yes"],
 ];

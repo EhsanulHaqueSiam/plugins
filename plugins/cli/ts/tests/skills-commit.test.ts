@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "bun:test";
-import { install, refresh } from "../src/skills.ts";
+import { install, installDetected, refresh } from "../src/skills.ts";
 import { SKILL_FILES } from "../src/skill-files.ts";
 import "./libc-loaded.ts";
 
@@ -93,4 +93,24 @@ test("--replace removes a linked folder, never its target", async () => {
   assert.equal(fs.lstatSync(folder()).isDirectory(), true);
   assert.deepEqual(fs.readdirSync(target), ["SKILL.md"]);
   assert.equal(fs.readFileSync(path.join(target, "SKILL.md"), "utf8"), "theirs\n");
+});
+
+test("automatic setup discovers agents together and respects removed and custom skills", async () => {
+  for (const dir of [".codex", ".claude", ".cursor/skills/ardia", ".config/opencode"]) {
+    fs.mkdirSync(path.join(home, dir), { recursive: true });
+  }
+  const custom = path.join(home, ".cursor/skills/ardia/SKILL.md");
+  fs.writeFileSync(custom, "mine");
+  const first = await installDetected(false);
+  assert.equal(first.status, 0);
+  assert.deepEqual(first.counts, [["skills_installed", 3], ["skills_skipped", 1]]);
+  for (const dir of [".agents", ".claude", ".config/opencode"]) {
+    const skill = fs.readFileSync(path.join(home, dir, "skills/ardia/SKILL.md"), "utf8");
+    assert.match(skill, /ardia browse script --close/);
+  }
+  fs.rmSync(folder(), { recursive: true });
+  assert.equal((await installDetected(false)).status, 0);
+  assert.equal((await refresh()).status, 0);
+  assert.equal(fs.existsSync(folder()), false);
+  assert.equal(fs.readFileSync(custom, "utf8"), "mine");
 });
