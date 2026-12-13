@@ -15,7 +15,7 @@ export const ENDPOINT_ENV = ["ARDIA_WS", "ARDIA_PORT", "ARDIA_CDP_URL", "AGENT_B
 
 export function daemonEnvironment(config: JsonObject, env: NodeJS.ProcessEnv = process.env): { config: JsonObject; env: NodeJS.ProcessEnv } {
   const folded = new Map(config);
-  const kept: NodeJS.ProcessEnv = {};
+  const kept: NodeJS.ProcessEnv = { BUN_GC_TIMER_INTERVAL: "30000" };
   for (const [name, value] of Object.entries(env)) {
     if (!(ENDPOINT_ENV as readonly string[]).includes(name)) kept[name] = value;
   }

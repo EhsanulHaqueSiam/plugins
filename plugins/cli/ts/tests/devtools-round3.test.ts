@@ -149,7 +149,12 @@ test("a tab that closes while a logpoint is being set leaves no logpoint and no 
   let pending: (() => void) | null = null;
   const { server } = await serve(file, (request, socket) => {
     if (request["method"] === "hello") reply(socket, request["id"], { result: { app: "Ardia" } });
-    else if (request["method"] === "devtools.logpoint") pending = () => reply(socket, request["id"], { result: { id: "lp-2", url: "https://site/a.js", line: 3, original: null, matchedScript: true } });
+    else if (request["method"] === "devtools.logpoint") pending = () => {
+      socket.once("error", (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EPIPE" && error.code !== "ECONNRESET") throw error;
+      });
+      reply(socket, request["id"], { result: { id: "lp-2", url: "https://site/a.js", line: 3, original: null, matchedScript: true } });
+    };
     else if (request["method"] === "devtools.clearLogpoint") {
       cleared.push(record(request["params"])["id"]);
       reply(socket, request["id"], { result: { cleared: 1 } });

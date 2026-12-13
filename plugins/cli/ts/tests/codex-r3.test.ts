@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import "./libc-loaded.ts";
@@ -79,19 +80,17 @@ async function feedbackWith(consent: string): Promise<Captured> {
   fs.mkdirSync(path.join(home, "data"));
   fs.writeFileSync(path.join(home, "data", "telemetry.json"), consent, { mode: 0o600 });
   let received = "";
-  const server = net.createServer((socket) => {
-    let seen = "";
-    socket.on("data", (chunk) => {
-      seen += chunk.toString("utf8");
-      const split = seen.indexOf("\r\n\r\n");
-      if (split < 0) return;
-      const length = Number(/content-length: *(\d+)/i.exec(seen.slice(0, split))?.[1] ?? "0");
-      if (Buffer.byteLength(seen.slice(split + 4)) < length) return;
-      if (seen.startsWith("POST /api/feedback ")) received = seen.slice(split + 4);
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      if (req.method === "POST" && req.url === "/api/feedback") {
+        received = Buffer.concat(chunks).toString("utf8");
+      }
       const answer = JSON.stringify({ id: "FB-AB12", upload_token: "tok_0123456789abcdef0123456789abcdef" });
-      socket.end(`HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: ${answer.length}\r\n\r\n${answer}`);
+      res.writeHead(201, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(answer)) });
+      res.end(answer);
     });
-    socket.on("error", () => {});
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as net.AddressInfo).port;

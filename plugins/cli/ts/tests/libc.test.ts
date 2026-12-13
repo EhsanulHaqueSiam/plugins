@@ -250,8 +250,9 @@ test("listAt sees the files made after the folder was opened, and leaves its off
 
 test("a write to a full non-blocking pipe fails with EAGAIN at once and never waits", () => {
   const script = path.join(scratch, "write-full.ts");
-  fs.writeFileSync(script, `import { loadLibc, writeWhole, writtenBefore } from ${JSON.stringify(path.resolve(CLI, "ts", "src", "libc.ts"))};
+  fs.writeFileSync(script, `import { loadLibc, nonBlocking, writeWhole, writtenBefore } from ${JSON.stringify(path.resolve(CLI, "ts", "src", "libc.ts"))};
 loadLibc(${JSON.stringify(BUILT_LIBC)});
+nonBlocking(1);
 try { writeWhole(1, Buffer.alloc(1 << 20, 121)); process.exit(3); } catch (error) { process.exitCode = Math.abs((error as NodeJS.ErrnoException).errno ?? 0) === ${os.constants.errno.EAGAIN} && writtenBefore(error) === 0 ? 0 : 4; }
 `);
   const { read, write } = systemPipe();

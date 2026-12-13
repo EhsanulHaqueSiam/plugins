@@ -274,6 +274,19 @@ describe("the link", () => {
     expect(link.pending.size).toBe(0);
   });
 
+  test("cancelling open closes the socket before the peer answers the upgrade", async () => {
+    const on = await peer();
+    on.holding = true;
+    const link = new CdpLink(on.url);
+    links.push(link);
+    const stop = new AbortController();
+    const opening = link.open(5, stop.signal).catch((error: unknown) => error);
+    await until(() => on.held.length === 1);
+    stop.abort();
+    expect(await opening).toBeInstanceOf(Cancelled);
+    await until(() => on.openSockets() === 0, 1);
+  });
+
   test("open: refused, rejected, silent and malformed endpoints", async () => {
     const refused = await new CdpLink("ws://127.0.0.1:9/x").open(5).catch((error: unknown) => error);
     expect([(refused as OpenFailed).name, (refused as Error).message]).toEqual(["ConnectionError", "Failed to connect"]);

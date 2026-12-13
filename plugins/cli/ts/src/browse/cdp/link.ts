@@ -172,8 +172,8 @@ function snapshot(command: Command): Snapshot {
 }
 
 function openFailure(said: string): OpenFailed {
-  if (/\b101\b/u.test(said)) return new OpenFailed("HandshakeError", "server rejected WebSocket connection (Expected 101 status code)");
-  if (said.includes("Failed to connect")) return new OpenFailed("ConnectionError", "Failed to connect");
+  if (/\b101\b|Unexpected server response:/u.test(said)) return new OpenFailed("HandshakeError", "server rejected WebSocket connection (Expected 101 status code)");
+  if (said.includes("Failed to connect") || said.includes("ECONNREFUSED")) return new OpenFailed("ConnectionError", "Failed to connect");
   return new OpenFailed("ConnectionError", "the WebSocket connection failed");
 }
 
@@ -256,7 +256,8 @@ export class CdpLink {
     checkedUrl(this.url);
     let socket: WebSocket;
     try {
-      socket = new WebSocket(this.url, { perMessageDeflate: false } as unknown as ConstructorParameters<typeof WebSocket>[1]);
+      const Client = require("ws") as new (url: string, options: { perMessageDeflate: boolean; maxPayload: number }) => WebSocket;
+      socket = new Client(this.url, { perMessageDeflate: false, maxPayload: this.maxSize ?? 0 });
     } catch {
       throw new OpenFailed("ValueError", `the endpoint isn't a URL a WebSocket can open (${endpoint})`);
     }
@@ -278,7 +279,7 @@ export class CdpLink {
     try {
       await untilCancelled(opened, signal);
     } catch (error) {
-      socket.onopen = socket.onclose = socket.onerror = null;
+      socket.onopen = socket.onclose = null;
       abandon(socket);
       if (this.state === "connecting") {
         this.state = "idle";
@@ -294,7 +295,6 @@ export class CdpLink {
       throw new ConnectionLost();
     }
     this.state = "open";
-    socket.onerror = null;
     socket.onmessage = (event) => this.received(event.data);
     socket.onclose = (event) => {
       this.closedWith ??= { code: event.code, reason: event.reason };

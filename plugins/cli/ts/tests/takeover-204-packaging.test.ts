@@ -146,7 +146,7 @@ describe("plugins/cli/build.sh packs a folder signed elsewhere", () => {
 });
 
 describe("a Bun-only package", () => {
-  const pinned = spawnSync("bun", ["--version"], { encoding: "utf8", timeout: 30_000 }).stdout?.trim() === "1.3.14";
+  const pinned = spawnSync("bun", ["--version"], { encoding: "utf8", timeout: 30_000 }).stdout?.trim() === "1.4.5";
   test.skipIf(!pinned || compiler() === null)(
     "--bun-only builds the Bun executable as ardia, with no launcher and no ardia-core, and it runs",
     () => {
