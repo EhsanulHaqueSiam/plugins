@@ -8,7 +8,7 @@ import { replArgv } from "../src/browse/route.ts";
 import { placeEndpointFlags } from "../src/endpoint-flags.ts";
 import { scriptSource } from "../src/browse/local.ts";
 import { printGuide } from "../src/skills.ts";
-import { checkCommand } from "../src/skill-examples.ts";
+import { checkCommand, shellWords } from "../src/skill-examples.ts";
 import { dropRepl, Runner, takeRunner, whenReady } from "../src/browse/script/host.ts";
 import { render, Result } from "../src/browse/daemon/render.ts";
 import { Ctx } from "../src/browse/commands/ctx.ts";
@@ -1313,4 +1313,46 @@ describe("server-side target isolation, borrowed tab safety, reactions, get text
     expect(DAEMON_COUNTS.has("script_repl_autoclosed")).toBe(true);
     expect(isMetricCount("script_repl_autoclosed")).toBe(true);
   });
+});
+
+test("the installed first task reads only the public title and closes its temporary tab", async () => {
+  const example = JSON.parse(readFileSync(new URL("../../plugin.json", import.meta.url), "utf8")).contributes.programs[0].example;
+  expect(printGuide(undefined).raw).toContain(example);
+  const words = shellWords(example);
+  expect(words.slice(0, 4)).toEqual(["ardia", "browse", "script", "--close"]);
+  const source = scriptSource(words.slice(3), "/", (p) => p);
+  const { requests, result } = await runGuideScript(source);
+  expect(result["value"]).toBe("Example Domain");
+  expect(requests.map((r) => r["argv"])).toEqual([
+    ["tab", "new", "https://example.com"],
+    ["get", "title"],
+    ["tab", "close", "T1"],
+  ]);
+  expect(requests[1]?.["target"]).toBe("T1");
+});
+
+function runGuideScript(source: string) {
+  let next = 0;
+  return runMock(source, (request) => {
+    const argv = request["argv"] as string[];
+    if (argv[1] === "new") {
+      next++;
+      return { ok: true, data: { tabId: `t${next}`, targetId: `T${next}`, url: argv[2], owned: true } };
+    }
+    if (argv[1] === "title") return { ok: true, data: { title: "Example Domain" } };
+    if (argv[1] === "texts") return { ok: true, data: { texts: [request["target"]] } };
+    if (argv[1] === "close") return { ok: true, data: {} };
+    throw new Error(JSON.stringify(request));
+  }, false);
+}
+
+test("the skill compares page headings in one script and closes both targets", async () => {
+  const source = printGuide(undefined).raw?.split("ardia browse script --close <<'EOF'\n")[1]?.split("\nEOF")[0];
+  if (!source) throw new Error("Missing comparison script");
+  const { requests, result } = await runGuideScript(source);
+  expect(result["value"]).toEqual([
+    { url: "https://example.com", title: "Example Domain", headings: ["T1"] },
+    { url: "https://example.org", title: "Example Domain", headings: ["T2"] },
+  ]);
+  expect(requests.filter(r => (r["argv"] as string[])[1] === "close")).toHaveLength(2);
 });
