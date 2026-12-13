@@ -154,7 +154,7 @@ export function printGuide(topic: string | undefined): Lines & { raw?: string } 
     const text = entry[1];
     return { status: 0, out: [], raw: text, outputChars: codePoints(text).length };
   }
-  const topics = ["repl", ...SKILL_FILES.map(([file]) => file).filter((file) => file.startsWith("references/") && file.endsWith(".md") && file !== "references/script.md").map((file) => file.slice("references/".length, -3))];
+  const topics = ["repl", ...SKILL_FILES.map(([file]) => file).filter((file) => file.startsWith("references/") && file.endsWith(".md")).map((file) => file.slice("references/".length, -3))];
   return { status: 1, out: [`Unknown guide topic: ${topic}. Available topics: ${[...new Set(topics)].join(", ")}`] };
 }
 
@@ -455,7 +455,8 @@ export async function installDetected(computerUse = true): Promise<Lines> {
   const recorded = new Set(recordedFolders());
   const targets: string[] = [];
   const out: string[] = [];
-  for (const target of detectedTargets()) {
+  const detected = detectedTargets();
+  for (const target of detected) {
     const folder = absolute(destination(target, false));
     const there = present(folder);
     if (!there && recorded.has(folder)) {
@@ -470,7 +471,7 @@ export async function installDetected(computerUse = true): Promise<Lines> {
   }
   const counts: [string, number][] = [
     ["skills_installed", targets.length],
-    ["skills_skipped", detectedTargets().length - targets.length],
+    ["skills_skipped", detected.length - targets.length],
   ];
   if (targets.length === 0) return { status: 0, out, counts };
   const done = await install(targets, false, computerUse ? "unless-opted-out" : false);

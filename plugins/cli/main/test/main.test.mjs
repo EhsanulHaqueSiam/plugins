@@ -72,13 +72,15 @@ describe("Command Line status helpers", () => {
     const md = built.statusMarkdown(current);
     assert.match(md, /`ardia` is on your PATH/);
     assert.match(md, /\/Users\/someone\/\.local\/bin\/ardia/);
+    assert.ok(md.includes(manifest.contributes.programs[0].example));
+    assert.match(md, /skills status/);
     assert.deepEqual(
       built.statusMetadata(current).map((item) => [item.label, item.text]),
       [
         ["Command", "ardia"],
         ["Status", "Linked"],
         ["Location", "/Users/someone/.local/bin/ardia"],
-        ["Try", "ardia tabs"],
+        ["Try", "ardia browse script --close -e \"return await withTab('https://example.com', p => p.title())\""],
       ],
     );
   });

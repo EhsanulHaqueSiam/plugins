@@ -1,19 +1,27 @@
-# `ardia repl` & `ardia browse script` Reference
+# `ardia browse script` and `ardia repl`
 
-`ardia repl` runs JavaScript in a persistent, sandboxed QuickJS runner attached to the running Ardia browser. Top-level variables, helper functions, and tab handles persist across calls in the same session, and large return values or logs spill to `$out1`, `$out2`, ... so you can filter them in the next call without re-fetching.
+Use `ardia browse script --close` for a complete task. For example, list the first five links with visible labels on a documentation page without following them.
+
+```sh
+ardia browse script --close <<'EOF'
+return await withTab('https://developer.mozilla.org/en-US/docs/Web/JavaScript', p =>
+  p.evaluate(() => Array.from(document.querySelectorAll('main a[href]'),
+    a => ({ label: a.innerText.trim(), url: a.href }))
+    .filter(link => link.label).slice(0, 5)));
+EOF
+```
+
+Use `ardia repl` for interactive exploration. `ardia repl` runs JavaScript in a persistent, sandboxed QuickJS runner attached to the running Ardia browser. Top-level variables, helper functions, and tab handles persist across calls in the same session, and large return values or logs spill to `$out1`, `$out2`, ... so you can filter them in the next call without re-fetching.
 
 ## Invocation
 
 ```sh
-ardia repl <<'EOF'
-const p = await openTab('https://example.com');
-return { url: p.url(), title: await p.title() };
-EOF
+ardia browse script --close -e "return await withTab('https://example.com', p => p.title())"
 ```
 
 - Inline: `ardia repl 'return await page.title()'` or `ardia repl -e 'return await page.title()'`
 - File: `ardia repl -f task.js` or `ardia repl task.js`
-- Auto-cleanup: `ardia repl --close <<'EOF' ... EOF` or `ardia browse script --close <<'EOF' ... EOF` closes every tab opened during that call when it finishes (even on error) without discarding the return value.
+- Auto-cleanup: `ardia browse script --close <<'EOF' ... EOF` or `ardia browse script --close <<'EOF' ... EOF` closes every tab opened during that call when it finishes (even on error) without discarding the return value.
 - Reset scope: `ardia repl --reset` clears persistent REPL variables (keeps `state`).
 - Save large output: `ardia repl --out rows.json <<'EOF' ... EOF` (`.csv` writes a table).
 - Timeout: `ardia repl --timeout 3m` (default 90s, max 10m).
@@ -24,7 +32,7 @@ EOF
 Every tab handle returned by `openTab`, `openTabs`, `withTab`, `withTabs`, `attachTab`, `attachActiveTab`, or `getTabByTargetId` is **target-bound**: calling methods on `p1` and `p2` under `Promise.all` runs them concurrently without switching active tabs or clobbering refs.
 
 ```sh
-ardia repl --close <<'EOF'
+ardia browse script --close <<'EOF'
 return await withTabs([
   'https://example.com/a',
   'https://example.com/b',
