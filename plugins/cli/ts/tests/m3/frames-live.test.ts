@@ -51,7 +51,7 @@ function answers(): Promise<boolean> {
 }
 
 function browse(...args: string[]): Promise<{ status: number | null; out: string; err: string }> {
-  const env = { ...process.env, HOME: path.join(root, "home"), ARDIA_DATA_DIR: path.join(root, "data"), ARDIA_TELEMETRY: "off" };
+  const env = { ...process.env, HOME: path.join(root, "home"), ARDIA_DATA_DIR: path.join(root, "data"), ARDIA_TELEMETRY: "off", AGENT_BROWSER_CONTENT_BOUNDARIES: "0" };
   return new Promise((resolve) => {
     const child = spawn(PROGRAM, ["browse", "--port", String(PORT), "--session", "frames", ...args], { env, cwd: root, timeout: 45_000 });
     let out = "";

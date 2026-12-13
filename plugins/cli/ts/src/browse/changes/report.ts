@@ -126,6 +126,7 @@ export function rowKey(row: Row): string {
 }
 
 export function rerendered(added: readonly Row[], removed: readonly Row[]): [Row, Row][] {
+  if (!added.length || !removed.length) return [];
   const waiting = new Map<string, Row[]>();
   for (const row of removed) {
     const key = JSON.stringify([row.level, rowKey(row)]);
@@ -153,15 +154,21 @@ function sameOrigin(a: string, b: string): boolean {
   }
 }
 
-function sameChromeRow(a: Row, b: Row): boolean {
+function sameContent(a: Row, b: Row): boolean {
   return (
-    rowChrome.get(a) === true &&
-    rowChrome.get(b) === true &&
     a.role === b.role &&
     a.name === b.name &&
     a.value === b.value &&
     a.attrs.length === b.attrs.length &&
-    a.attrs.every((item, index) => item === b.attrs[index]) &&
+    a.attrs.every((item, index) => item === b.attrs[index])
+  );
+}
+
+function sameChromeRow(a: Row, b: Row): boolean {
+  return (
+    rowChrome.get(a) === true &&
+    rowChrome.get(b) === true &&
+    sameContent(a, b) &&
     (a.role !== "link" || rowDestination.has(a)) &&
     rowDestination.get(a) === rowDestination.get(b) &&
     CHROME_ROLES.has(a.role)
@@ -187,18 +194,31 @@ export function foldSameOriginChrome(before: View, added: readonly Row[], afterU
 
 export function diff(before: View | null, after: View, writes: readonly Write[] | null = null, foldChrome = false): Report {
   const newDocument = before === null || before.loader !== after.loader;
-  const old = new Map<string, Row>();
-  if (!newDocument) for (const row of before.entries) old.set(row.ref, row);
-  const now = new Map<string, Row>();
-  for (const row of after.entries) now.set(row.ref, row);
-  const added = after.entries.filter((row) => !old.has(row.ref));
-  const { chromePrefix, chromeSuffix } = foldChrome && newDocument && before !== null ? foldSameOriginChrome(before, added, after.url) : { chromePrefix: 0, chromeSuffix: 0 };
-  const removed = newDocument ? [] : before.entries.filter((row) => !now.has(row.ref));
+  const added: Row[] = [];
+  const removed: Row[] = [];
   const changed: [Row, Row][] = [];
-  for (const row of after.entries) {
-    const was = old.get(row.ref);
-    if (was !== undefined && rowKey(was) !== rowKey(row)) changed.push([was, row]);
+  if (newDocument) {
+    for (const row of after.entries) added.push(row);
+  } else if (before.entries.length === after.entries.length && before.entries.every((row, i) => row.ref === after.entries[i]!.ref)) {
+    for (let i = 0; i < after.entries.length; i++) {
+      const was = before.entries[i]!;
+      const row = after.entries[i]!;
+      if (!sameContent(was, row)) changed.push([was, row]);
+    }
+  } else {
+    const old = new Map<string, Row>();
+    for (const row of before.entries) old.set(row.ref, row);
+    for (const row of after.entries) {
+      const was = old.get(row.ref);
+      if (was === undefined) added.push(row);
+      else {
+        old.delete(row.ref);
+        if (!sameContent(was, row)) changed.push([was, row]);
+      }
+    }
+    for (const row of old.values()) removed.push(row);
   }
+  const { chromePrefix, chromeSuffix } = foldChrome && newDocument && before !== null ? foldSameOriginChrome(before, added, after.url) : { chromePrefix: 0, chromeSuffix: 0 };
   return {
     rerendered: rerendered(added, removed),
     document: newDocument ? "new" : "same",

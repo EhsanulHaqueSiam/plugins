@@ -76,18 +76,31 @@ export function rememberShown(state: State, shown: ShownSnapshot): void {
   else shownOf(state).set(shown.target, shown);
 }
 
-function refCount(listed: readonly Listed[]): number {
-  return listed.reduce((sum, entry) => sum + (entry.ref === null ? 0 : 1), 0);
+function orderedChanges(before: readonly Listed[], after: readonly Listed[]): SnapshotChanges | null {
+  if (before.length === after.length) {
+    const changed: [Listed, Listed][] = [];
+    let unchanged = 0;
+    for (let i = 0; i < after.length; i++) {
+      const was = before[i]!;
+      const entry = after[i]!;
+      if (entry.ref !== was.ref || (entry.ref === null && entry.key !== was.key)) return indexedChanges(before, after);
+      if (entry.ref === null) continue;
+      if (was.key !== entry.key || indentOf(was) !== indentOf(entry)) changed.push([was, entry]);
+      else unchanged++;
+    }
+    return { added: [], removed: [], changed, unchanged };
+  }
+  return indexedChanges(before, after);
 }
 
-export function changesOf(before: readonly Listed[], after: readonly Listed[]): SnapshotChanges {
-  const old = new Map<string, Listed>();
+function indexedChanges(before: readonly Listed[], after: readonly Listed[]): SnapshotChanges | null {
+  const old = new Map<string, number>();
   const oldSummaries = new Map<string, number>();
-  for (const entry of before) {
-    if (entry.ref !== null) old.set(entry.ref, entry);
+  for (const [index, entry] of before.entries()) {
+    if (entry.ref !== null) old.set(entry.ref, index);
     else oldSummaries.set(entry.key, (oldSummaries.get(entry.key) ?? 0) + 1);
   }
-  const now = new Set<string>();
+  let last = -1;
   const added: Listed[] = [];
   const changed: [Listed, Listed][] = [];
   let unchanged = 0;
@@ -98,16 +111,22 @@ export function changesOf(before: readonly Listed[], after: readonly Listed[]): 
       else added.push(entry);
       continue;
     }
-    now.add(entry.ref);
-    const was = old.get(entry.ref);
-    if (was === undefined) added.push(entry);
-    else if (was.key !== entry.key || indentOf(was) !== indentOf(entry)) changed.push([was, entry]);
+    const index = old.get(entry.ref);
+    if (index === undefined) {
+      added.push(entry);
+      continue;
+    }
+    if (index <= last) return null;
+    last = index;
+    old.delete(entry.ref);
+    const was = before[index]!;
+    if (was.key !== entry.key || indentOf(was) !== indentOf(entry)) changed.push([was, entry]);
     else unchanged += 1;
   }
   const removed: Listed[] = [];
   for (const entry of before) {
     if (entry.ref !== null) {
-      if (!now.has(entry.ref)) removed.push(entry);
+      if (old.has(entry.ref)) removed.push(entry);
       continue;
     }
     const left = oldSummaries.get(entry.key) ?? 0;
@@ -134,23 +153,16 @@ function plain(entry: Listed): string {
   return entry.text.trimStart().slice(2);
 }
 
-function sameOrder(before: readonly Listed[], after: readonly Listed[]): boolean {
-  const now = new Set(after.flatMap((entry) => (entry.ref === null ? [] : [entry.ref])));
-  const was = new Set(before.flatMap((entry) => (entry.ref === null ? [] : [entry.ref])));
-  const kept = before.flatMap((entry) => (entry.ref !== null && now.has(entry.ref) ? [entry.ref] : []));
-  const still = after.flatMap((entry) => (entry.ref !== null && was.has(entry.ref) ? [entry.ref] : []));
-  return kept.length === still.length && kept.every((ref, index) => ref === still[index]);
-}
-
 function indentOf(entry: Listed): number {
   return entry.text.length - entry.text.trimStart().length;
 }
 
 export function diffAgainst(before: ShownSnapshot, after: readonly Listed[], fullText: string, command: number, url: string): SnapshotDiff | null {
-  const total = Math.max(refCount(before.listed), refCount(after));
+  const changes = orderedChanges(before.listed, after);
+  if (changes === null) return null;
+  const refs = (items: Listed[]) => items.reduce((count, entry) => count + Number(entry.ref !== null), 0);
+  const total = changes.unchanged + changes.changed.length + Math.max(refs(changes.added), refs(changes.removed));
   if (total === 0) return null;
-  if (!sameOrder(before.listed, after)) return null;
-  const changes = changesOf(before.listed, after);
   const count = changes.added.length + changes.changed.length + changes.removed.length;
   if (count > MAX_CHANGED_SHARE * total) return null;
   const label = before.scope === `${DIFF_SCOPE} fold` ? "snapshot -i --fold" : "snapshot -i";
@@ -162,7 +174,7 @@ export function diffAgainst(before: ShownSnapshot, after: readonly Listed[], ful
   for (const [was, now] of changes.changed) lines.push(`~ ${plain(now)} (was: ${was.key})`);
   for (const entry of changes.removed) lines.push(`- ${plain(entry)}`);
   const text = lines.join("\n");
-  if (codePointCount(text) >= codePointCount(fullText)) return null;
+  if (text.length * 2 >= fullText.length && codePointCount(text) >= codePointCount(fullText)) return null;
   return {
     text,
     data: {

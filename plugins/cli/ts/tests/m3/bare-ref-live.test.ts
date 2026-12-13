@@ -33,7 +33,7 @@ function answers(): Promise<boolean> {
 }
 
 function browse(args: string[], input?: string): { status: number | null; out: string; err: string; ms: number } {
-  const env = { ...process.env, HOME: path.join(root, "home"), ARDIA_DATA_DIR: path.join(root, "data"), ARDIA_TELEMETRY: "off" };
+  const env = { ...process.env, HOME: path.join(root, "home"), ARDIA_DATA_DIR: path.join(root, "data"), ARDIA_TELEMETRY: "off", AGENT_BROWSER_CONTENT_BOUNDARIES: "0" };
   const started = performance.now();
   const done = spawnSync(PROGRAM, ["browse", "--port", String(PORT), "--session", "bare-refs", ...args], { env, cwd: root, encoding: "utf8", timeout: 45_000, input });
   return { status: done.status, out: done.stdout, err: done.stderr, ms: performance.now() - started };

@@ -31,7 +31,7 @@ function answers(): Promise<boolean> {
 }
 
 function browse(...args: string[]): { status: number | null; out: string; err: string } {
-  const env = { ...process.env, HOME: path.join(root, "home"), ARDIA_DATA_DIR: path.join(root, "data"), ARDIA_TELEMETRY: "off" };
+  const env = { ...process.env, HOME: path.join(root, "home"), ARDIA_DATA_DIR: path.join(root, "data"), ARDIA_TELEMETRY: "off", AGENT_BROWSER_CONTENT_BOUNDARIES: "0" };
   const done = spawnSync(PROGRAM, ["browse", "--port", String(PORT), "--session", "diffs", ...args], { env, cwd: root, encoding: "utf8", timeout: 45_000 });
   return { status: done.status, out: done.stdout, err: done.stderr };
 }
@@ -170,5 +170,19 @@ describe.skipIf(!CHROME)("repeated snapshot -i against headless Chrome", () => {
     const failed = browse("batch", "--bail", JSON.stringify(["snapshot", "-i", "--out", root]), JSON.stringify(["click", "#add"]));
     expect(failed.status).toBe(1);
     expect(browse("get", "text", "#b3").out.trim()).toBe("Item 3");
+  });
+
+  test("a sliding window reports only the departed, changed and incoming controls", () => {
+    expect(browse("open", url(BOARD)).status).toBe(0);
+    const initial = browse("snapshot", "-i").out;
+    const old = /button "Item 0" \[ref=(e\d+)\]/u.exec(initial)?.[1];
+    expect(old).toBeDefined();
+    expect(browse("eval", "document.querySelector('#b0').remove(); document.querySelector('#b3').disabled = true; document.body.insertAdjacentHTML('beforeend', '<button>Item 12</button>')").status).toBe(0);
+    const delta = browse("snapshot", "-i").out;
+    expect(delta).toContain('- button "Item 0" [ref=' + old + ']');
+    expect(delta).toContain('~ button "Item 3" [disabled');
+    expect(delta).toContain('+ button "Item 12"');
+    expect(delta).not.toContain('"Item 4"');
+    expect(browse("click", "@" + old).status).toBe(1);
   });
 });
