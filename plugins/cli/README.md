@@ -31,7 +31,7 @@ This writes `<out dir>/cli`, the plugin folder Ardia bundles, packed as `cli-plu
 plus the command's tarball `ardia-cli-<version>-<platform>.tar.gz` for Linux and hand installs, each with its
 `.sha256`. `bin/ardia` is the TypeScript command as one Bun executable, with its Node-API addon `bin/ardia-libc.so`
 beside it and esbuild in `libexec/`; there is no Python and no Rust in it. The version is `plugin.json`'s
-(`ARDIA_PLUGIN_VERSION` overrides it for a local build). It needs Bun 1.3.14 and a C compiler; `scripts/build.sh --help`
+(`ARDIA_PLUGIN_VERSION` overrides it for a local build). It needs Bun 1.4.5 and a C compiler; `scripts/build.sh --help`
 lists the rest.
 
 ## Release

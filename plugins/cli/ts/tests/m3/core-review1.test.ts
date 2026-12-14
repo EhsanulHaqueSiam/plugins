@@ -319,12 +319,13 @@ function socketServer(onConnection: (socket: net.Socket) => void): Promise<{ fil
 
 describe("7: cancellation reaches every wait", () => {
   test("a cancelled announce closes its socket at once", async () => {
-    const { file, closed } = await socketServer(() => {});
     const stop = new AbortController();
+    const { file, closed } = await socketServer((socket) => {
+      socket.once("data", () => stop.abort());
+    });
     const started = performance.now();
-    const done = announce(file, { name: "tester", app: null }, 5, stop.signal);
-    setTimeout(() => stop.abort(), 30);
-    await done;
+    expect(await announce(file, { name: "tester", app: null }, 5, stop.signal)).toBe(false);
+    expect(stop.signal.aborted).toBe(true);
     await closed;
     expect(performance.now() - started).toBeLessThan(1000);
   });

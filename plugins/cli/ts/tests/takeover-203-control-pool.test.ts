@@ -27,10 +27,11 @@ async function serialEngine(): Promise<SerialEngine> {
     stats.live += 1;
     stats.peakLive = Math.max(stats.peakLive, stats.live);
     sockets.add(socket);
-    socket.on("close", () => {
-      stats.live -= 1;
-      sockets.delete(socket);
-    });
+    const release = () => {
+      if (sockets.delete(socket)) stats.live -= 1;
+    };
+    socket.once("end", release);
+    socket.once("close", release);
     socket.on("error", () => {});
     const queue: { id: number; method: string; params?: { stuck?: boolean } }[] = [];
     let busy = false;

@@ -126,6 +126,7 @@ export function rowKey(row: Row): string {
 }
 
 export function rerendered(added: readonly Row[], removed: readonly Row[]): [Row, Row][] {
+  if (!added.length || !removed.length) return [];
   const waiting = new Map<string, Row[]>();
   for (const row of removed) {
     const key = JSON.stringify([row.level, rowKey(row)]);
@@ -153,15 +154,21 @@ function sameOrigin(a: string, b: string): boolean {
   }
 }
 
-function sameChromeRow(a: Row, b: Row): boolean {
+function sameContent(a: Row, b: Row): boolean {
   return (
-    rowChrome.get(a) === true &&
-    rowChrome.get(b) === true &&
     a.role === b.role &&
     a.name === b.name &&
     a.value === b.value &&
     a.attrs.length === b.attrs.length &&
-    a.attrs.every((item, index) => item === b.attrs[index]) &&
+    a.attrs.every((item, index) => item === b.attrs[index])
+  );
+}
+
+function sameChromeRow(a: Row, b: Row): boolean {
+  return (
+    rowChrome.get(a) === true &&
+    rowChrome.get(b) === true &&
+    sameContent(a, b) &&
     (a.role !== "link" || rowDestination.has(a)) &&
     rowDestination.get(a) === rowDestination.get(b) &&
     CHROME_ROLES.has(a.role)
@@ -197,7 +204,7 @@ export function diff(before: View | null, after: View, writes: readonly Write[] 
   const changed: [Row, Row][] = [];
   for (const row of after.entries) {
     const was = old.get(row.ref);
-    if (was !== undefined && rowKey(was) !== rowKey(row)) changed.push([was, row]);
+    if (was !== undefined && !sameContent(was, row)) changed.push([was, row]);
   }
   return {
     rerendered: rerendered(added, removed),

@@ -1,7 +1,7 @@
 import { relink, status, type ProgramsStatus } from "ardia/programs";
 
 export const PROGRAM = "ardia";
-export const EXAMPLE = "ardia tabs";
+export const EXAMPLE = "ardia browse script --close -e \"return await withTab('https://example.com', p => p.title())\"";
 
 export type DetailMetadata = {
   label: string;
@@ -32,7 +32,13 @@ export function statusMarkdown(current: ProgramsStatus, problem?: string): strin
       "",
       path ? `It's linked at \`${path}\`.` : "It's linked.",
       "",
+      "Ardia looks for supported coding agents and installs its skill automatically. Start a new agent session and ask it to read the title of https://example.com in a temporary tab.",
+      "",
       ...tryIt,
+      "",
+      "Expect **Example Domain**. The temporary tab closes automatically.",
+      "",
+      "Check installed skills with `ardia skills status`. If you added an agent later, run `ardia skills install --auto`.",
     );
   } else if (current.state === "linking") {
     lines.push(`# Putting \`${PROGRAM}\` on your PATH…`, "", "This takes a moment.");

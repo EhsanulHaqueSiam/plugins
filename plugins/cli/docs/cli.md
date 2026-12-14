@@ -40,7 +40,7 @@ names the most recent one; a pill that hid and shows again without a new name sa
 
 Code: `plugins/cli` (`ts`, the TypeScript program run by Bun; `install.sh`, `build.sh`, `scripts/build.sh`). It runs on
 macOS (Apple silicon) and Linux (x86_64). Its sources are `ts/src`, the files it ships inside the program (the agent
-skill, the plugin schema, `served.txt`) are `ts/assets`, and its dev dependencies are pinned in `ts/bun.lock`. It
+skill, the plugin schema) are `ts/assets`, and its dev dependencies are pinned in `ts/bun.lock`. It
 started as a port of a Python CLI, which plugins#94 removed; where this page says it does something "as Python does",
 that is CPython 3.13 behaviour the program reproduces on purpose, in the shared modules under `ts/src/util`
 (text and code points, `repr`, number parsing and `%g`, Unicode tables, JSON decoding, `urllib.parse`, `shlex`,
@@ -1302,11 +1302,13 @@ still cleaned up when it lands, as for any command.
 `page.evaluate` counts as a read: an `evaluate` that changes the page should be awaited on its own, not inside
 `Promise.all`. A script has exactly the authority of the `ardia browse` commands it calls, no more: `screenshot` and
 `pdf` write the files it names and `read --http` fetches through the daemon, as they do from a shell. Actions made through `page` (`click`, `fill`, `type`, `press`, `select`,
-`check`, `uncheck`, `hover`, `focus`, `dblclick`, `keyboard`, `scroll`) wait for the page to settle (network and the
+`check`, `uncheck`, `hover`, `focus`, `dblclick`, `keyboard`, `mouse`, `scroll`) wait for the page to settle (network and the
 DOM's reaction) but skip the change report's snapshots and text; pass `{receipt: true}` as their last argument for the
 report. They also take Playwright's `{timeout: ms}` (on `page.*` and on locators; above 0 and up to 600000): the action
 waits that long for its element to appear (3 s without it; with `within` the element is matched at once, as before), and it is the step's deadline for what the command waits
-on; any other value throws a TypeError before anything runs. `browse('click', …)` is the command as typed, with its report. `page.evaluate(fn, ...args)` (also `page.eval`)
+on. An invalid timeout throws a TypeError before anything runs. During a script, a single CDP input event has up to
+5 s for its acknowledgement, even when the whole action has longer. If the browser never acknowledges it, the
+script reports an unknown outcome and does not retry the input. `browse('click', …)` is the command as typed, with its report. `page.evaluate(fn, ...args)` (also `page.eval`)
 is `eval` of `(fn)(...args)` in the page's main world, the arguments JSON. `page.$eval(sel, fn, ...args)` calls `fn`
 with the first match (failing when none matches) and `page.$$eval(sel, fn, ...args)` with an array of every match;
 their selector is written into the expression as a literal, so `eval`'s quoting repair fixes an unquoted attribute
@@ -3034,7 +3036,7 @@ ignored), which brings the agent skill copies up to date.
 `ardia-cli-<version>-<platform>.tar.gz` and its `.sha256` (`sha256sum` format). The platform defaults to the host's
 and must be the host's, since the build runs what it made. It holds three files:
 
-- `bin/ardia`, the TypeScript command (`ts/src`) compiled by Bun 1.3.14 into one executable (`bun build --compile
+- `bin/ardia`, the TypeScript command (`ts/src`) compiled by Bun 1.4.5 into one executable (`bun build --compile
   --minify`, with `.env`, `bunfig.toml`, `tsconfig.json` and `package.json` autoloading off, so the folder it runs in
   never changes it). axe-core and every other asset are embedded in it;
 - `bin/ardia-libc.so`, the Node-API addon (`ts/native/ardia-libc.c`) for the libc calls Bun lacks. `bin/ardia` loads it
@@ -3044,7 +3046,7 @@ and must be the host's, since the build runs what it made. It holds three files:
   `@esbuild/linux-x64` tarball, its version, sha256 and npm's sha512 pinned in the script, cached in
   `~/Library/Caches/ardia-cli-build` on macOS and `${XDG_CACHE_HOME:-~/.cache}/ardia-cli-build` on Linux);
 
-plus an empty `.leases/` for `install.sh`. It needs Bun 1.3.14 and a C compiler (`xcrun clang`, or `cc` on Linux).
+plus an empty `.leases/` for `install.sh`. It needs Bun 1.4.5 and a C compiler (`xcrun clang`, or `cc` on Linux).
 
 `plugins/cli/build.sh <out dir>` builds the plugin folder Ardia bundles (`<out dir>/cli`: the tarball's tree without
 `.leases`, with `plugin.json` and, once `plugins/cli/main` exists, the manifest-v2 `dist/main.js` built from it), checks
@@ -3206,11 +3208,10 @@ default. The flusher inherits no descriptor above stderr: Bun's macOS spawn sets
 Linux spawn uses `close_range` and, when that fails (kernels older than 5.9), falls back to a scan bounded by the soft
 limit that can miss a descriptor above a lowered limit.
 
-`ts/assets/served.txt` lists each command label (the first one or two words after any shared flags, or a family such
-as `call *`, as telemetry records it) with `ts`; `scripts/build.sh` refuses a row that says anything else, and
-`ts/tests/served-table.test.ts` checks the table. An argv shape the program doesn't model prints `ardia: this command
-still runs on Python, which this build of ardia doesn't include` and exits 1 (plugins#101 removes that hand-back);
-the parity table has no such case, and what can still reach that line is listed under the differences below.
+`ts/src/served.ts` (`COMMAND_LABELS`) lists each command label (the first one or two words after any shared flags, or a family such
+as `call *`, as telemetry records it) to feed `ts/src/telemetry-names.ts`, and `ts/tests/served-table.test.ts` checks the list.
+There is no Python hand-back path: every command runs in TypeScript, and unsupported argument shapes, malformed replies, or invalid
+schema/plist/environment inputs fail directly with their own exit code, message, and telemetry `error_code`.
 
 ### The libc addon
 
@@ -3237,7 +3238,7 @@ its mode; the hardened runtime's library validation then loads it only into a pr
 | `lock` | `flock` | no `flock`; `O_EXLOCK` is Darwin-only | `privatefs.ts`: the same lock Python's `fcntl.flock` takes, on macOS and Linux |
 | `strerror` | `strerror_r` (GNU form on glibc, XSI elsewhere) | Node's messages are libuv's, not libc's | `paths.ts`, `libc.ts`: every OS error text, as Python's `os.strerror` gives it on that platform |
 | `writeSome` | one `write` (retried on `EINTR`), returning the bytes written or the error, with SIGINT at its default disposition for the duration unless it was ignored; `EAGAIN` comes back at once, so a non-blocking descriptor is never waited on | a synchronous `writeSync` blocked on a full pipe or a paused terminal can't be ended by Ctrl-C while Bun's own SIGINT handler is installed, and the caller needs to know how much was written to keep the unwritten tail as Python's buffer does | `libc.ts` (`writeWhole`), `printable.ts`, `main.ts`: help, `--version` and every line on stderr |
-| `watchLifeline` | `fcntl(FD_CLOEXEC)`, a detached `pthread` blocking in `read`, `kill(getpid(), SIGKILL)` at EOF or error | a JS watcher can't run while the JS thread is blocked in a synchronous call | `main.ts`: under a route marker (`--ardia-routed`, passed only by test probes; plugins#101), end at once when the process holding the lifeline dies |
+| `watchLifeline` | `fcntl(FD_CLOEXEC)`, a detached `pthread` blocking in `read`, `kill(getpid(), SIGKILL)` at EOF or error | a JS watcher can't run while the JS thread is blocked in a synchronous call | `browse/script/runner.ts`: end at once when the parent process holding stdin dies |
 | `accountHome` | `getpwnam_r`, growing its buffer on `ERANGE`; the home folder as raw bytes, or `null` for an unknown name | `os.userInfo` knows only the current user | `paths.ts`: `~name/…` in `--data-dir`, `ARDIA_DATA_DIR` or `ARDIA_CLI_HOME`, as `os.path.expanduser` reads `pwd` |
 
 Every integer argument must be a number that is exactly a 32-bit integer, and a boolean a boolean; anything else throws
@@ -3256,7 +3257,7 @@ What argparse prints before a command runs, for every command but `browse`, `not
 commands (`-h`/`--help` at any level, a command group run without its subcommand, `ardia: --port needs a value`,
 `ardia: <command> doesn't take --flag`, an unknown or removed command, and every argparse error: unrecognized
 arguments, an ambiguous or abbreviated option, a missing value or argument, an invalid choice, int or float,
-`--timeout` out of range, two options of one exclusive group) is the `argparse` row in `served.txt`.
+`--timeout` out of range, two options of one exclusive group) is the `argparse` label in `COMMAND_LABELS`.
 `ts/src/argparse.ts` mirrors CPython 3.13's argparse, textwrap and terminal width rule, and `ts/src/argparse-cli.ts`
 the CLI's front end up to the command's own code. The parsers aren't retyped: `ts/src/argparse-specs.json` holds the
 specs read from the Python CLI's live parser objects, on macOS and on Linux, and is now the source.
@@ -3335,8 +3336,6 @@ these. Each is a decision, not a gap: the parity cases and the tests named below
   before the client connects; Python's client connects, sends, and reports the daemon dropping it. Both answer "closed
   the connection before taking the command" with exit 2, but only Python's left the daemon a dropped connection
   (`ts/tests/shipping/plugin-mode.test.ts`).
-- `ardia browse`: a daemon answer whose exit is 253 ends with status 1 (253 is the hand-back status plugins#101 removes). A real daemon
-  never answers 253.
 - `ardia browse`: the client starts the session's daemon itself when none answers (`bin/ardia daemon`, see Starting
   the daemon), and a side daemon for `busy_elsewhere` the same way. The local subcommands (`auth`, `notes`, local
   `flow`, `plugin`, `read`, `session id`/`list`, `close --all`) and `--out` run in the client, as they did in Python.
@@ -3844,15 +3843,10 @@ the `js/*` recordings:
   `true` and exit status 0. A failure reads `Plugin NAME returned an error` or `Plugin NAME sent a malformed reply`
   (error code `plugin_failed`). Python passes the plugin's own error and protocol text into its message and accepts
   any truthy `success`, which lets a plugin put arbitrary text in front of the agent.
-- What the program still doesn't model ends in `ardia: this command still runs on Python, which this build
-  of ardia doesn't include` (exit 1) instead of Python's output (plugins#101 replaces that line). Every case is input that only Ardia or a shipped file
-  produces, or a test-only variable: a `methods` or `plugins` reply whose rows aren't the shapes Ardia sends (a method
-  name that isn't a string, a plugin row without a name, contributions or problems that aren't lists), a control call
-  that ends in a reply the port can't read, a shipped schema or manifest maximum of the wrong type, a regular
-  expression in a shipped schema with no exact JavaScript equivalent, a plist value with control characters for the
-  LaunchAgent, an `ARDIA_FEEDBACK_URL` with a line break, and an environment path or working directory that isn't valid
-  UTF-8 (Python reads those with surrogateescape). Under `ARDIA_BROWSE_FOR_PLUGIN` the same shapes are refused with
-  `plugin_refused`.
+- Malformed replies from Ardia, invalid schema definitions, invalid plist values, an `ARDIA_FEEDBACK_URL` with a line break or tab,
+  unsupported argument syntax, or non-UTF-8 environment paths/locale each fail directly with a descriptive error message, exit status,
+  and an existing telemetry `error_code` (`invalid_value`, `file_error`, `internal_error`, `usage_error`, or `interrupted`). Under
+  `ARDIA_BROWSE_FOR_PLUGIN`, non-UTF-8 paths/environment/locale are refused with `plugin_refused`.
 - `plugins check` (and `plugins install`) on a manifest 2 runs Ardia's own manifest checker, vendored from ardia main's
   `apps/browser/src/lib` into `ts/src/app-manifest` with `.ts` on its relative imports, a few helpers exported for the
   CLI (and `networkLabel`), and `packages/core/src/idn.ts` beside it for `urlParts.ts`'s `@ardia/core` import; it reads
@@ -3916,7 +3910,7 @@ the `js/*` recordings:
 - The TypeScript flusher uploads only the CLI's own events (`cli_command`, `$exception`) and, in each, only the known
   fields with values of their kind; anything else in a spooled record is dropped at upload, and a record that isn't
   one of those events is dropped whole. Names are checked against closed sets, not shapes (`ts/src/telemetry-names.ts`):
-  a command or subcommand the CLI's own tables don't list (the argparse specs, served.txt, browse's commands, call's
+  a command or subcommand the CLI's own tables don't list (the argparse specs, `COMMAND_LABELS`, browse's commands, call's
   method families, computer's driver commands) is sent as `other`, a flag they don't list is left out, an exception
   type outside CPython's built-ins and the CLI's own is `other`, the source and mechanism are `cli_unhandled` or
   `browse_daemon` (else `other`), an exception value is a fixed message, `[Errno N] ` with exactly that errno's text,

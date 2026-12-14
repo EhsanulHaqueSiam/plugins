@@ -3,7 +3,7 @@
   "id": "cli",
   "name": "Command Line",
   "description": "Drive Ardia from your terminal or an agent.",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "official": true,
   "alwaysOn": true,
   "main": "dist/main.js",
@@ -16,7 +16,7 @@
         "name": "ardia",
         "path": "bin/ardia",
         "claim": true,
-        "example": "ardia tabs",
+        "example": "ardia browse script --close -e \"return await withTab('https://example.com', p => p.title())\"",
         "afterUpdate": [
           [
             "skills",

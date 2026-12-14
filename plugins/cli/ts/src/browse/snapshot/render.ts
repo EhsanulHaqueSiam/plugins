@@ -210,21 +210,27 @@ function listedSummary(text: string, level: number): Listed {
 
 export function interactiveListed(rows: readonly Row[], urls: boolean, near: ReadonlyMap<Node, string> = new Map(), notes: ReadonlyMap<Node, string> = new Map()): Listed[] {
   const lines: Listed[] = [];
+  const unfoldedUntil = new Map<number, number>();
   let index = 0;
   while (index < rows.length) {
     const [level, node] = rows[index] as Row;
-    const members: Node[] = [node];
-    let end = index + 1;
-    while (end < rows.length && (rows[end] as Row)[0] >= level) {
-      if ((rows[end] as Row)[0] === level) {
-        if ((rows[end] as Row)[1].role !== node.role) break;
-        members.push((rows[end] as Row)[1]);
+    const run = Object.hasOwn(DISABLED_RUN, node.role) ? DISABLED_RUN[node.role]! : Infinity;
+    let end = index;
+    let members = 0;
+    const off: Node[] = [];
+    if (index >= (unfoldedUntil.get(level) ?? 0) && rows.length - index >= run) {
+      while (end < rows.length) {
+        const [depth, member] = rows[end]!;
+        if (depth < level || (depth === level && member.role !== node.role)) break;
+        if (depth === level) {
+          members++;
+          if (disabled(member)) off.push(member);
+        }
+        end++;
       }
-      end += 1;
     }
-    const off = members.filter(disabled);
-    const run = Object.hasOwn(DISABLED_RUN, node.role) ? (DISABLED_RUN[node.role] as number) : members.length + 1;
-    if (members.length < run || off.length < MIN_DISABLED) {
+    if (members < run || off.length < MIN_DISABLED) {
+      if (end > index) unfoldedUntil.set(level, end);
       lines.push(listedNode(node, level, urls, notes.has(node) ? undefined : near.get(node), notes.get(node)));
       index += 1;
       continue;

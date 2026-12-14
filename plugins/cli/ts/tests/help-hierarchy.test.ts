@@ -125,6 +125,8 @@ describe("layered CLI --help hierarchy", () => {
     expect(overview.split("\n").length).toBeLessThan(70);
     expect(overview).toContain("Primary (multi-step & agents):");
     expect(overview).toContain("repl [file.js | '<code>']");
+    expect(overview).toContain("script [file.js]");
+    expect(overview.indexOf("script [file.js]")).toBeLessThan(overview.indexOf("repl [file.js"));
     expect(overview).toContain("Core CLI:");
     for (const verb of ["here", "open", "snapshot", "read", "click", "fill", "screenshot", "wait", "tab", "cdp", "close", "form", "query"]) {
       expect(overview).toContain(verb);

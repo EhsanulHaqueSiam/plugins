@@ -110,12 +110,13 @@ static char **build_daemon_env(void) {
   for (char **e = environ; e != NULL && *e != NULL; e++) {
     if (!is_stripped_endpoint_env(*e)) count++;
   }
-  char **out = malloc((count + 1) * sizeof(char *));
+  char **out = malloc((count + 2) * sizeof(char *));
   if (!out) return NULL;
   size_t at = 0;
   for (char **e = environ; e != NULL && *e != NULL; e++) {
     if (!is_stripped_endpoint_env(*e)) out[at++] = *e;
   }
+  if (getenv("BUN_GC_TIMER_INTERVAL") == NULL) out[at++] = "BUN_GC_TIMER_INTERVAL=30000";
   out[at] = NULL;
   return out;
 }

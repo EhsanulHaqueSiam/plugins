@@ -111,7 +111,7 @@ function ours(port: number, endpoint: string): Promise<boolean> {
 }
 
 function browse(...args: string[]): { status: number | null; out: string; err: string } {
-  const env = { ...process.env, HOME: path.join(root, "home"), ARDIA_DATA_DIR: path.join(root, "data"), ARDIA_TELEMETRY: "off" };
+  const env = { ...process.env, HOME: path.join(root, "home"), ARDIA_DATA_DIR: path.join(root, "data"), ARDIA_TELEMETRY: "off", AGENT_BROWSER_CONTENT_BOUNDARIES: "0" };
   const done = spawnSync(PROGRAM, ["browse", "--port", String(PORT), "--session", "shaping", ...args], { env, cwd: root, encoding: "utf8", timeout: 60_000 });
   return { status: done.status, out: done.stdout, err: done.stderr };
 }

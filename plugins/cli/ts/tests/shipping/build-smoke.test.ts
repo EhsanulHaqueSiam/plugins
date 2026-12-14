@@ -8,9 +8,9 @@ import { listTarGz, type ListedMember } from "./tar-listing.ts";
 
 const CLI = path.resolve(import.meta.dir, "..", "..", "..");
 const WORKFLOWS = path.resolve(CLI, "..", "..", ".github", "workflows");
-const PINNED_BUN = "1.3.14";
+const PINNED_BUN = "1.4.5";
 const APPLE_SILICON = process.platform === "darwin" && process.arch === "arm64";
-const PACKS_HERE = APPLE_SILICON || (process.platform === "linux" && process.arch === "x64");
+const PACKS_HERE = APPLE_SILICON || (process.platform === "linux" && ["x64", "arm64"].includes(process.arch));
 
 function commandExists(name: string): boolean {
   return spawnSync("/bin/sh", ["-c", `command -v ${name}`], { stdio: "ignore", timeout: 20_000 }).status === 0;
@@ -64,7 +64,7 @@ describe("plugins/cli/build.sh", () => {
   test.skipIf(!(PACKS_HERE && commandExists("npm") && pinnedBun()))(
     "ARDIA_SIGN_CMD signs the folder both tarballs are packed from, and a failing one packs nothing",
     () => {
-      const platform = process.platform === "darwin" ? "macos-arm64" : "linux-x64";
+      const platform = process.platform === "darwin" ? "macos-arm64" : `linux-${process.arch}`;
       const names = [`ardia-cli-7.7.7-${platform}.tar.gz`, `cli-plugin-7.7.7-${platform}.tar.gz`];
       const dir = scratch();
       try {
@@ -125,16 +125,22 @@ describe("plugins/cli/build.sh", () => {
 });
 
 describe("release workflows", () => {
+  test("the CLI ships Bun with idle GC instead of the per-tick heap sampler", () => {
+    const build = fs.readFileSync(path.join(CLI, "scripts", "build.sh"), "utf8");
+    expect(build).toContain(`\nbun_version=${PINNED_BUN}\n`);
+    expect(Bun.semver.satisfies(PINNED_BUN, ">=1.4.0")).toBe(true);
+  });
+
   test("every release job that runs build.sh sets up the pinned bun first", () => {
-    const pinned = /uses: (oven-sh\/setup-bun@[0-9a-f]{40})\n\s+with:\n\s+bun-version: 1\.3\.14\n/.exec(fs.readFileSync(path.join(WORKFLOWS, "cli.yml"), "utf8"));
-    expect(pinned).not.toBeNull();
+    const pinned = /uses: (oven-sh\/setup-bun@[0-9a-f]{40})\n\s+with:\n\s+bun-version: ([\d.]+)\n/.exec(fs.readFileSync(path.join(WORKFLOWS, "cli.yml"), "utf8"));
+    expect(pinned?.[2]).toBe(PINNED_BUN);
     const action = (pinned as RegExpExecArray)[1] as string;
     const release = fs.readFileSync(path.join(WORKFLOWS, "cli-release.yml"), "utf8");
     const jobs = (release.split("\njobs:\n")[1] ?? "").split(/\n {2}(?=[a-z][a-z-]*:\n)/);
     const building = jobs.filter((job) => job.includes("build.sh"));
     expect(building.length).toBeGreaterThan(0);
     for (const job of building) {
-      expect(job).toContain(`uses: ${action}\n        with:\n          bun-version: 1.3.14\n`);
+      expect(job).toContain(`uses: ${action}\n        with:\n          bun-version: ${PINNED_BUN}\n`);
       expect(job.indexOf(action)).toBeLessThan(job.indexOf("build.sh"));
     }
   });

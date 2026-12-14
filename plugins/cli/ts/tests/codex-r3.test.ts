@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import "./libc-loaded.ts";
@@ -14,7 +15,6 @@ import { cliVersion } from "../src/version.ts";
 const TS = path.resolve(import.meta.dir, "..");
 const SOURCE = path.join(TS, "src");
 const PROGRAM = process.env.ARDIA_TS_CLI ?? path.join(TS, "dist", "ardia-ts");
-const CALLER = Buffer.from(JSON.stringify({ name: "test" })).toString("hex");
 const INSTALL = "0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0";
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join("/tmp", "codex-r3-")));
@@ -80,25 +80,22 @@ async function feedbackWith(consent: string): Promise<Captured> {
   fs.mkdirSync(path.join(home, "data"));
   fs.writeFileSync(path.join(home, "data", "telemetry.json"), consent, { mode: 0o600 });
   let received = "";
-  const server = net.createServer((socket) => {
-    let seen = "";
-    socket.on("data", (chunk) => {
-      seen += chunk.toString("utf8");
-      const split = seen.indexOf("\r\n\r\n");
-      if (split < 0) return;
-      const length = Number(/content-length: *(\d+)/i.exec(seen.slice(0, split))?.[1] ?? "0");
-      if (Buffer.byteLength(seen.slice(split + 4)) < length) return;
-      if (seen.startsWith("POST /api/feedback ")) received = seen.slice(split + 4);
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      if (req.method === "POST" && req.url === "/api/feedback") {
+        received = Buffer.concat(chunks).toString("utf8");
+      }
       const answer = JSON.stringify({ id: "FB-AB12", upload_token: "tok_0123456789abcdef0123456789abcdef" });
-      socket.end(`HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: ${answer.length}\r\n\r\n${answer}`);
+      res.writeHead(201, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(answer)) });
+      res.end(answer);
     });
-    socket.on("error", () => {});
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as net.AddressInfo).port;
   try {
-    const script = `exec "$0" --ardia-routed=2:0:3:${CALLER} feedback --title "click did nothing" "the button stayed the same" 3< <(sleep 30)`;
-    const child = spawn("/bin/bash", ["-c", script, PROGRAM], {
+    const child = spawn(PROGRAM, ["feedback", "--title", "click did nothing", "the button stayed the same"], {
       stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: "/usr/bin:/bin", HOME: home, ARDIA_CLI_HOME: path.join(home, "cli"), ARDIA_DATA_DIR: path.join(home, "data"), ARDIA_FEEDBACK_URL: `http://127.0.0.1:${port}` },
     });
@@ -182,39 +179,57 @@ describe("registration needs the addon", () => {
 describe("the connection's interrupt callback", () => {
   test("stays registered while any request still waits", async () => {
     const where = path.join(folder(), "s.sock");
+    const peers = new Set<net.Socket>();
+    const timers = new Set<ReturnType<typeof setTimeout>>();
     const server = net.createServer((peer) => {
+      peers.add(peer);
+      peer.on("close", () => peers.delete(peer));
       let seen = "";
       peer.on("data", (chunk) => {
         seen += chunk.toString("utf8");
         for (let end = seen.indexOf("\n"); end >= 0; end = seen.indexOf("\n")) {
           const line = JSON.parse(seen.slice(0, end));
           seen = seen.slice(end + 1);
-          if (line.method === "quick") setTimeout(() => peer.write(`${JSON.stringify({ id: line.id, ok: true })}\n`), 50);
+          if (line.method === "quick") {
+            const timer = setTimeout(() => {
+              timers.delete(timer);
+              if (!peer.destroyed) peer.write(`${JSON.stringify({ id: line.id, ok: true })}\n`);
+            }, 50);
+            timers.add(timer);
+          }
         }
       });
       peer.on("error", () => {});
     });
     await new Promise<void>((resolve) => server.listen(where, resolve));
-    const socket = net.connect(where);
-    await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
-    const fd = (socket as unknown as { _handle: { fd: number } })._handle.fd;
-    let interrupted = false;
-    let registered: (() => void) | undefined;
-    const connection = new Connection(socket, fd, () => interrupted, (wake) => {
-      registered = wake;
-    });
-    const slow = connection.request("slow", undefined, 10).catch((error: unknown) => error);
-    await Bun.sleep(20);
-    const quick = await connection.request("quick", undefined, 10);
-    expect((quick as Map<string, Value>).get("ok")).toBe(true);
-    expect(registered).toBeDefined();
-    const started = performance.now();
-    interrupted = true;
-    registered?.();
-    const outcome = (await slow) as Error;
-    expect(outcome.message).toBe("interrupted");
-    expect(performance.now() - started).toBeLessThan(50);
-    connection.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    let connection: Connection | null = null;
+    try {
+      const socket = net.connect(where);
+      await new Promise<void>((resolve) => socket.once("connect", () => resolve()));
+      const fd = (socket as unknown as { _handle: { fd: number } })._handle.fd;
+      let interrupted = false;
+      let registered: (() => void) | undefined;
+      connection = new Connection(socket, fd, () => interrupted, (wake) => {
+        registered = wake;
+      });
+      const slow = connection.request("slow", undefined, 10).catch((error: unknown) => error);
+      await Bun.sleep(20);
+      const quick = await connection.request("quick", undefined, 10);
+      expect((quick as Map<string, Value>).get("ok")).toBe(true);
+      expect(registered).toBeDefined();
+      const started = performance.now();
+      interrupted = true;
+      registered?.();
+      const outcome = (await slow) as Error;
+      expect(outcome.message).toBe("interrupted");
+      expect(performance.now() - started).toBeLessThan(50);
+    } finally {
+      connection?.close();
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      for (const peer of peers) peer.destroy();
+      peers.clear();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

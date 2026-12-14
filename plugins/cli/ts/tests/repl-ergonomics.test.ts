@@ -8,7 +8,7 @@ import { replArgv } from "../src/browse/route.ts";
 import { placeEndpointFlags } from "../src/endpoint-flags.ts";
 import { scriptSource } from "../src/browse/local.ts";
 import { printGuide } from "../src/skills.ts";
-import { checkCommand } from "../src/skill-examples.ts";
+import { checkCommand, shellWords } from "../src/skill-examples.ts";
 import { dropRepl, Runner, takeRunner, whenReady } from "../src/browse/script/host.ts";
 import { render, Result } from "../src/browse/daemon/render.ts";
 import { Ctx } from "../src/browse/commands/ctx.ts";
@@ -1312,5 +1312,320 @@ describe("server-side target isolation, borrowed tab safety, reactions, get text
     }
     expect(DAEMON_COUNTS.has("script_repl_autoclosed")).toBe(true);
     expect(isMetricCount("script_repl_autoclosed")).toBe(true);
+  });
+});
+
+test("the installed first task reads only the public title and closes its temporary tab", async () => {
+  const example = JSON.parse(readFileSync(new URL("../../plugin.json", import.meta.url), "utf8")).contributes.programs[0].example;
+  expect(printGuide(undefined).raw).toContain(example);
+  const words = shellWords(example);
+  expect(words.slice(0, 4)).toEqual(["ardia", "browse", "script", "--close"]);
+  const source = scriptSource(words.slice(3), "/", (p) => p);
+  const { requests, result } = await runGuideScript(source);
+  expect(result["value"]).toBe("Example Domain");
+  expect(requests.map((r) => r["argv"])).toEqual([
+    ["tab", "new", "https://example.com"],
+    ["get", "title"],
+    ["tab", "close", "T1"],
+  ]);
+  expect(requests[1]?.["target"]).toBe("T1");
+});
+
+function runGuideScript(source: string) {
+  let next = 0;
+  return runMock(source, (request) => {
+    const argv = request["argv"] as string[];
+    if (argv[1] === "new") {
+      next++;
+      return { ok: true, data: { tabId: `t${next}`, targetId: `T${next}`, url: argv[2], owned: true } };
+    }
+    if (argv[1] === "title") return { ok: true, data: { title: "Example Domain" } };
+    if (argv[1] === "texts") return { ok: true, data: { texts: [request["target"]] } };
+    if (argv[1] === "close") return { ok: true, data: {} };
+    throw new Error(JSON.stringify(request));
+  }, false);
+}
+
+test("the skill compares page headings in one script and closes both targets", async () => {
+  const source = printGuide(undefined).raw?.split("ardia browse script --close <<'EOF'\n")[1]?.split("\nEOF")[0];
+  if (!source) throw new Error("Missing comparison script");
+  const { requests, result } = await runGuideScript(source);
+  expect(result["value"]).toEqual([
+    { url: "https://example.com", title: "Example Domain", headings: ["T1"] },
+    { url: "https://example.org", title: "Example Domain", headings: ["T2"] },
+  ]);
+  expect(requests.filter(r => (r["argv"] as string[])[1] === "close")).toHaveLength(2);
+});
+
+describe("selective tab retention: closeTabs({ keep }), keepTabs(...), and script --close --keep", () => {
+  test("closeTabs({ keep }) and closeAllTabs({ keep }) keep matching handles/ids/labels and never close user tabs", async () => {
+    let next = 0;
+    const { requests, result } = await runMock(
+      `
+        const userTab = await attachActiveTab();
+        const a = await openTab('https://a.test', { label: 'keep-label' });
+        const b = await openTab('https://b.test', { label: 'drop-b' });
+        const c = await openTab('https://c.test', { label: 'keep-handle' });
+        const d = await openTab('https://d.test', { label: 'keep-tabid' });
+        const e = await openTab('https://e.test', { label: 'drop-e' });
+        await closeTabs({ keep: ['all'] });
+        await closeAllTabs({ keep: 'all' });
+        const keepAllClosed = tabs.length;
+        await closeTabs({ keep: ['keep-label', c, d.tabId] });
+        const afterKeep = tabs.map((t) => t.targetId).sort();
+        return { keepAllClosed, afterKeep, userOwned: userTab.owned };
+      `,
+      (request) => {
+        const argv = (request["argv"] as string[]) ?? [];
+        if (argv[0] === "tab" && argv[1] === "active") {
+          return { ok: true, text: "", data: { tabId: "t0", targetId: "T_USER", url: "https://user.test", openedBySession: false } };
+        }
+        if (argv[0] === "tab" && argv[1] === "new") {
+          next += 1;
+          const labelIdx = argv.indexOf("--label");
+          const label = labelIdx >= 0 ? argv[labelIdx + 1] : undefined;
+          return { ok: true, text: "", data: { tabId: `t${next}`, targetId: `T${next}`, url: argv[2], owned: true, ...(label ? { label } : {}) } };
+        }
+        if (argv[0] === "tab" && argv[1] === "close") {
+          return { ok: true, text: "", data: { closed: argv[2], targetId: argv[2] } };
+        }
+        return { ok: true, text: "", data: {} };
+      },
+    );
+    expect(result["kind"]).toBe("done");
+    const closed = requests.filter((r) => Array.isArray(r["argv"]) && r["argv"][0] === "tab" && r["argv"][1] === "close").map((r) => (r["argv"] as string[])[2]);
+    expect(closed.sort()).toEqual(["T2", "T5"]);
+    expect(result["value"]).toEqual({
+      keepAllClosed: 6,
+      afterKeep: ["T1", "T3", "T4", "T_USER"],
+      userOwned: false,
+    });
+  });
+
+  test("script --close --keep and keepTabs(...) retain specified tabs while closing others, and --keep requires --close", async () => {
+    expect(scriptSource(["--close", "--keep", "results", "--keep", "t2", "-e", "return 1"], "/", (p) => p)).toBe("return 1");
+    expect(checkCommand("ardia browse script --close --keep results -e 'return 1'")).toEqual([]);
+    expect(checkCommand("ardia repl --close --keep t2 -e 'return 1'")).toEqual([]);
+
+    const { state: errState } = serverTestState();
+    await expect(cmdScript(new Ctx(errState, {}, process.cwd(), {}, "return 1", "script"), ["--keep", "results"])).rejects.toThrow("--keep goes with --close");
+
+    const { state, closedTargets } = serverTestState();
+    try {
+      const code = `
+        const keptByFlag = await openTab(undefined, { label: 'results' });
+        const keptByRpc = await openTab(undefined, { label: 'keep-rpc' });
+        const dropped = await openTab(undefined, { label: 'scratch' });
+        await keepTabs(keptByRpc);
+        return { flagId: keptByFlag.targetId, rpcId: keptByRpc.targetId, dropId: dropped.targetId };
+      `;
+      const res = await cmdScript(new Ctx(state, {}, process.cwd(), {}, code, "script"), ["--close", "--keep", "results"]);
+      const out = (res.data as { value: { flagId: string; rpcId: string; dropId: string } }).value;
+      expect(closedTargets).toContain(out.dropId);
+      expect(closedTargets).not.toContain(out.flagId);
+      expect(closedTargets).not.toContain(out.rpcId);
+      expect(state.opened.has(out.flagId)).toBe(true);
+      expect(state.opened.has(out.rpcId)).toBe(true);
+    } finally {
+      dropRepl(state);
+    }
+
+    const { state: tabIdState, closedTargets: tabIdClosed } = serverTestState();
+    try {
+      const code = `
+        const first = await openTab(undefined);
+        const second = await openTab(undefined);
+        await keepTabs([first.tabId]);
+        return { firstId: first.targetId, secondId: second.targetId };
+      `;
+      const res = await cmdScript(new Ctx(tabIdState, {}, process.cwd(), {}, code, "script"), ["--repl", "--close"]);
+      const out = (res.data as { value: { firstId: string; secondId: string } }).value;
+      expect(tabIdClosed).toContain(out.secondId);
+      expect(tabIdClosed).not.toContain(out.firstId);
+    } finally {
+      dropRepl(tabIdState);
+    }
+  });
+
+  test("closeTabs({ keep: page }) retains the active tab with or without prior currentTarget, and closeTabs({ keep: [appTabId] }) matches appTabId", async () => {
+    let next = 0;
+    const { requests: knownReqs, result: knownRes } = await runMock(
+      `
+        const first = await openTab('https://first.test', { activate: true });
+        const second = await openTab('https://second.test');
+        const third = await openTab('https://third.test');
+        await closeTabs({ keep: [page, 'app-3'] });
+        return { remaining: tabs.map((t) => t.targetId).sort(), firstId: first.targetId, secondId: second.targetId, thirdId: third.targetId };
+      `,
+      (request) => {
+        const argv = (request["argv"] as string[]) ?? [];
+        if (argv[0] === "tab" && argv[1] === "new") {
+          next += 1;
+          const activate = request["activate"] === true;
+          return {
+            ok: true,
+            text: "",
+            data: { tabId: `t${next}`, appTabId: `app-${next}`, targetId: `T${next}`, url: argv[2], owned: true },
+            ...(activate ? { ranOn: `T${next}` } : {}),
+          };
+        }
+        if (argv[0] === "tab" && argv[1] === "close") {
+          return { ok: true, text: "", data: { closed: argv[2], targetId: argv[2] } };
+        }
+        return { ok: true, text: "", data: {} };
+      },
+    );
+    expect(knownRes["kind"]).toBe("done");
+    expect(knownRes["value"]).toEqual({ remaining: ["T1", "T3"], firstId: "T1", secondId: "T2", thirdId: "T3" });
+    expect(knownReqs.filter((r) => Array.isArray(r["argv"]) && r["argv"][0] === "tab" && r["argv"][1] === "close").map((r) => (r["argv"] as string[])[2])).toEqual(["T2"]);
+
+    let next2 = 0;
+    const { requests: fallbackReqs, result: fallbackRes } = await runMock(
+      `
+        const a = await openTab('https://a.test', { background: true });
+        const b = await openTab('https://b.test', { background: true });
+        await closeTabs({ keep: page });
+        return tabs.map((t) => t.targetId);
+      `,
+      (request) => {
+        const argv = (request["argv"] as string[]) ?? [];
+        if (argv[0] === "tab" && argv[1] === "new") {
+          next2 += 1;
+          return { ok: true, text: "", data: { tabId: `t${next2}`, appTabId: `app-${next2}`, targetId: `T${next2}`, url: argv[2], owned: true } };
+        }
+        if (argv[0] === "tab" && argv[1] === "list") {
+          return {
+            ok: true,
+            text: "",
+            data: {
+              tabs: [
+                { tabId: "t1", appTabId: "app-1", targetId: "T1", url: "https://a.test", active: false },
+                { tabId: "t2", appTabId: "app-2", targetId: "T2", url: "https://b.test", active: true },
+              ],
+            },
+          };
+        }
+        if (argv[0] === "tab" && argv[1] === "close") {
+          return { ok: true, text: "", data: { closed: argv[2], targetId: argv[2] } };
+        }
+        return { ok: true, text: "", data: {} };
+      },
+    );
+    expect(fallbackRes["kind"]).toBe("done");
+    expect(fallbackRes["value"]).toEqual(["T2"]);
+    expect(fallbackReqs.some((r) => Array.isArray(r["argv"]) && r["argv"][0] === "tab" && r["argv"][1] === "list")).toBe(true);
+    expect(fallbackReqs.filter((r) => Array.isArray(r["argv"]) && r["argv"][0] === "tab" && r["argv"][1] === "close").map((r) => (r["argv"] as string[])[2])).toEqual(["T1"]);
+
+    let next3 = 0;
+    const { requests: liveReqs, result: liveRes } = await runMock(
+      `
+        const first = await openTab('https://first.test', { activate: true });
+        const second = await openTab('https://second.test');
+        await closeTabs({ keep: page });
+        return { remaining: tabs.map((t) => t.targetId), firstId: first.targetId, secondId: second.targetId };
+      `,
+      (request) => {
+        const argv = (request["argv"] as string[]) ?? [];
+        if (argv[0] === "tab" && argv[1] === "new") {
+          next3 += 1;
+          const activate = request["activate"] === true;
+          return {
+            ok: true,
+            text: "",
+            data: { tabId: `t${next3}`, targetId: `T${next3}`, url: argv[2], owned: true },
+            ...(activate ? { ranOn: `T${next3}` } : {}),
+          };
+        }
+        if (argv[0] === "tab" && argv[1] === "list") {
+          return {
+            ok: true,
+            text: "",
+            data: {
+              tabs: [
+                { tabId: "t1", targetId: "T1", url: "https://first.test", active: false },
+                { tabId: "t2", targetId: "T2", url: "https://second.test", active: true },
+              ],
+            },
+          };
+        }
+        if (argv[0] === "tab" && argv[1] === "close") {
+          return { ok: true, text: "", data: { closed: argv[2], targetId: argv[2] } };
+        }
+        return { ok: true, text: "", data: {} };
+      },
+    );
+    expect(liveRes["kind"]).toBe("done");
+    expect(liveRes["value"]).toEqual({ remaining: ["T2"], firstId: "T1", secondId: "T2" });
+    expect(liveReqs.filter((r) => Array.isArray(r["argv"]) && r["argv"][0] === "tab" && r["argv"][1] === "close").map((r) => (r["argv"] as string[])[2])).toEqual(["T1"]);
+  });
+
+  test("keepTabs(handle) does not expand label 'all' into wildcard, keepTabs(page) resolves when state.current is null, and --keep preserves commas", async () => {
+    const { state: allLabelState, closedTargets: allLabelClosed } = serverTestState();
+    try {
+      const code = `
+        const kept = await openTab(undefined, { label: 'all' });
+        const dropped = await openTab(undefined, { label: 'other' });
+        await keepTabs(kept);
+        return { keptId: kept.targetId, dropId: dropped.targetId };
+      `;
+      const res = await cmdScript(new Ctx(allLabelState, {}, process.cwd(), {}, code, "script"), ["--close"]);
+      const out = (res.data as { value: { keptId: string; dropId: string } }).value;
+      expect(allLabelClosed).toContain(out.dropId);
+      expect(allLabelClosed).not.toContain(out.keptId);
+    } finally {
+      dropRepl(allLabelState);
+    }
+
+    const { state: commaState, closedTargets: commaClosed } = serverTestState();
+    try {
+      const code = `
+        const kept = await openTab(undefined, { label: 'report,final' });
+        const dropA = await openTab(undefined, { label: 'report' });
+        const dropB = await openTab(undefined, { label: 'final' });
+        return { keptId: kept.targetId, dropA: dropA.targetId, dropB: dropB.targetId };
+      `;
+      const res = await cmdScript(new Ctx(commaState, {}, process.cwd(), {}, code, "script"), ["--close", "--keep", "report,final"]);
+      const out = (res.data as { value: { keptId: string; dropA: string; dropB: string } }).value;
+      expect(commaClosed).toContain(out.dropA);
+      expect(commaClosed).toContain(out.dropB);
+      expect(commaClosed).not.toContain(out.keptId);
+    } finally {
+      dropRepl(commaState);
+    }
+
+    const { state: nullCurState, closedTargets: nullCurClosed } = serverTestState();
+    nullCurState.current = null;
+    nullCurState.hadTab = false;
+    nullCurState.activeTarget = async () => [...nullCurState.opened].find((id) => id.startsWith("T_NEW_")) ?? null;
+    try {
+      const code = `
+        const bg1 = await openTab(undefined, { background: true });
+        const bg2 = await openTab(undefined, { background: true });
+        const kept = await keepTabs(page);
+        return { bg1: bg1.targetId, bg2: bg2.targetId, kept };
+      `;
+      const res = await cmdScript(new Ctx(nullCurState, {}, process.cwd(), {}, code, "script"), ["--close"]);
+      const out = (res.data as { value: { bg1: string; bg2: string; kept: string[] } }).value;
+      expect(out.kept).toContain(out.bg1);
+      expect(nullCurClosed).toContain(out.bg2);
+      expect(nullCurClosed).not.toContain(out.bg1);
+    } finally {
+      dropRepl(nullCurState);
+    }
+
+    const { state: emptyState } = serverTestState();
+    emptyState.current = null;
+    emptyState.hadTab = false;
+    emptyState.targetInfos.clear();
+    emptyState.pages.clear();
+    emptyState.activeTarget = async () => null;
+    emptyState.shownTarget = async () => null;
+    try {
+      await expect(
+        cmdScript(new Ctx(emptyState, {}, process.cwd(), {}, "await keepTabs(page);", "script"), ["--close"]),
+      ).rejects.toThrow("no active or open tab to keep");
+    } finally {
+      dropRepl(emptyState);
+    }
   });
 });

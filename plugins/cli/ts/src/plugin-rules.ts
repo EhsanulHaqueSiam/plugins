@@ -1,12 +1,13 @@
 import type { Args } from "./cli-command.ts";
 import * as files from "./config-files.ts";
 import type { JsonObject, Value } from "./json.ts";
-import { NeedsPython } from "./paths.ts";
 import { formatPath, validate } from "./schema-check.ts";
+import { type PluginReservations, officialFlagProblems, reservationsOf } from "./plugin-reservations.ts";
 import { v2Defaults, v2Problems } from "./plugin-v2.ts";
 import { isV3Id, v3Problems } from "./plugin-v3.ts";
 import shippedSchema from "../assets/plugin.schema.json" with { type: "text" };
-import { isDict, isList, isNumber, less, scalarText, truthy, valuesEqual } from "./util/values.ts";
+import { CliError } from "./util/exceptions.ts";
+import { isDict, isList, scalarText, truthy, valuesEqual } from "./util/values.ts";
 import { loadJson } from "./util/json-decode.ts";
 import { codePoints } from "./util/codepoints.ts";
 
@@ -35,7 +36,7 @@ export function manifestTitle(manifest: JsonObject): Value | undefined {
 
 function dictOr(value: Value | undefined): JsonObject {
   if (value === undefined || !truthy(value)) return new Map();
-  if (!isDict(value)) throw new NeedsPython("a schema part that isn't an object");
+  if (!isDict(value)) throw new CliError("plugin schema section must be a JSON object", 1, "invalid_value");
   return value;
 }
 
@@ -60,7 +61,7 @@ function duplicates(values: (Value | undefined)[]): string[] {
   const seen: Value[] = [];
   const twice: string[] = [];
   for (const value of values) {
-    if (isList(value) || isDict(value)) throw new NeedsPython("an unhashable name");
+    if (isList(value) || isDict(value)) throw new CliError("manifest entry name must be a string, not a list or object", 1, "invalid_value");
     if (typeof value === "string" && contains(seen, value) && !twice.includes(value)) twice.push(value);
     seen.push(value ?? null);
   }
@@ -74,7 +75,7 @@ function list(value: Value | undefined): Value[] {
 function stringsOf(value: Value | undefined): Value[] {
   if (value === undefined) return [];
   if (isList(value)) return value;
-  throw new NeedsPython("a rules list that isn't a list");
+  throw new CliError("plugin schema rules entry must be a list", 1, "invalid_value");
 }
 
 function rowProblems(rows: JsonObject[]): string[] {
@@ -125,7 +126,7 @@ function commandProblems(commands: JsonObject[], rows: JsonObject[], tools: Json
   return problems;
 }
 
-function ruleProblems(doc: JsonObject, rules: JsonObject): string[] {
+function ruleProblems(doc: JsonObject, rules: JsonObject, reservations: PluginReservations, allowOfficial: boolean): string[] {
   const permissions = list(doc.get("permissions"));
   const settingsValue = doc.get("settings");
   const settings: JsonObject = isDict(settingsValue) ? settingsValue : new Map();
@@ -134,12 +135,27 @@ function ruleProblems(doc: JsonObject, rules: JsonObject): string[] {
   const rows = named(settings.get("rows"));
   const tools = named(doc.get("tools"));
   const commands = named(doc.get("commands"));
+  const programs = named(doc.get("programs"));
   const pageValue = doc.get("page");
   const page = isDict(pageValue) ? pageValue : undefined;
   const processValue = doc.get("process");
   const process = isDict(processValue) ? processValue : undefined;
   const hooks = list(doc.get("hooks"));
   const problems: string[] = [];
+  const pluginName = typeof doc.get("name") === "string" ? (doc.get("name") as string) : undefined;
+  const official = doc.get("official") === true;
+  const alwaysOn = doc.get("alwaysOn") === true;
+  const autoInstall = doc.get("autoInstall") === true;
+  const isOfficial = allowOfficial && official && pluginName !== undefined && reservations.plugins.has(pluginName);
+  problems.push(...officialFlagProblems(official, alwaysOn, autoInstall, isOfficial, allowOfficial));
+  programs.forEach((program, index) => {
+    const progName = program.get("name");
+    if (typeof progName !== "string") return;
+    const owner = reservations.programs.get(progName);
+    if (owner !== undefined && (owner !== pluginName || !isOfficial)) {
+      problems.push(`programs[${index}].name: ${progName} belongs to Ardia's official ${owner} plugin`);
+    }
+  });
   if (contains(permissions, "fullUrls") && !contains(permissions, "tabs")) problems.push("permissions: fullUrls needs tabs");
   for (const key of stringsOf(rules.get("approvedSettings"))) {
     if (typeof key === "string" && defaults.has(key)) problems.push(`settings.defaults: ${key} needs its own approval in Settings, so a plugin can't set it`);
@@ -207,7 +223,7 @@ export function pluginSchema(where: files.Places): JsonObject {
   const written = files.findSchema(where, SCHEMA).document;
   if (written !== undefined) return written;
   const shipped = loadJson(shippedSchema as unknown as string);
-  if (!isDict(shipped)) throw new NeedsPython("a shipped plugin schema that isn't an object");
+  if (!isDict(shipped)) throw new CliError("shipped plugin.schema.json is not a JSON object; reinstall ardia", 1, "internal_error");
   return shipped;
 }
 
@@ -216,6 +232,7 @@ function numberText(value: Value): string {
 }
 
 const LEGACY_MANIFEST = 1n;
+const MANIFEST_V3 = 3n;
 
 function manifestCeiling(schema: JsonObject): bigint {
   const found: bigint[] = [];
@@ -234,8 +251,7 @@ function currentManifest(manifest: JsonObject, known: bigint): [JsonObject | und
   const given = manifest.get("manifest");
   if (manifest.has("manifest") && (typeof given === "boolean" || typeof given !== "bigint" || given < 0n)) return [undefined, ["manifest must be a whole number, the manifest's version"]];
   if (given !== undefined && given !== null) {
-    if (!isNumber(known) && typeof known !== "boolean") throw new NeedsPython("a manifest maximum that isn't a number");
-    if (less(known, given as bigint)) return [undefined, [`manifest ${String(given)} needs a newer Ardia (this one reads up to ${numberText(known)})`]];
+    if (known < (given as bigint)) return [undefined, [`manifest ${String(given)} needs a newer Ardia (this one reads up to ${numberText(known)})`]];
   }
   if (typeof given === "bigint" && given !== 0n) return [manifest, []];
   const doc: JsonObject = new Map([...manifest].filter(([key]) => key !== "settings" && key !== "reset"));
@@ -244,19 +260,28 @@ function currentManifest(manifest: JsonObject, known: bigint): [JsonObject | und
   return [doc, []];
 }
 
-export function manifestProblems(args: Args, manifest: JsonObject): string[] {
+export type ManifestCheckOptions = {
+  allowOfficial?: boolean;
+};
+
+export function manifestProblems(args: Args, manifest: JsonObject, options: ManifestCheckOptions = {}): string[] {
+  const allowOfficial = options.allowOfficial ?? true;
   const where = files.places(args["data_dir"] as string | undefined);
   const written = files.findSchema(where, SCHEMA).document;
   const schema = written ?? pluginSchema(where);
-  const ceiling = written !== undefined ? manifestCeiling(written) : manifestCeiling(schema) > 3n ? manifestCeiling(schema) : 3n;
+  const stated = manifestCeiling(written ?? schema);
+  const declared = manifest.get("manifest");
+  const ceiling = typeof declared === "bigint" && declared >= MANIFEST_V3 && stated < MANIFEST_V3 ? MANIFEST_V3 : stated;
   const [doc, early] = currentManifest(manifest, ceiling);
   if (doc === undefined) return early;
-  if (doc.get("manifest") === 3n) return [...new Set([...early, ...v3Problems(doc)])];
+  const rules = dictOr(schema.get("x-ardia-rules"));
+  const reservations = reservationsOf(rules);
+  if (doc.get("manifest") === 3n) return [...new Set([...early, ...v3Problems(doc, reservations, allowOfficial)])];
   const problems = [...early, ...schemaProblems(where, doc, schema)];
   if (problems.length === 0) {
     const declared = doc.get("manifest");
     const legacy = declared === undefined || (typeof declared === "bigint" && declared <= LEGACY_MANIFEST);
-    problems.push(...(legacy ? ruleProblems(doc, dictOr(schema.get("x-ardia-rules"))) : v2Problems(doc, dictOr(schema.get("x-ardia-rules")))));
+    problems.push(...(legacy ? ruleProblems(doc, rules, reservations, allowOfficial) : v2Problems(doc, rules, reservations, allowOfficial)));
   }
   const name = doc.get("name");
   if (typeof name !== "string" || !NAME.test(name)) problems.push("name must be 1 to 40 lowercase letters, digits and dashes, starting with a letter or digit");

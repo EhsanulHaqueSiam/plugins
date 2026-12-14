@@ -121,7 +121,7 @@ function makeWrappedThinBin(): { thin: string; logFile: string } {
   fs.copyFileSync(BIN, thin);
   fs.chmodSync(thin, 0o755);
   fs.symlinkSync(ADDON, path.join(dir, "ardia-libc.so"));
-  const script = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${logFile}"\nexec "${CORE}" "$@"\n`;
+  const script = `#!/bin/sh\nprintf '%s\\n' "$*" >> "${logFile}"\nprintf '%s' "$BUN_GC_TIMER_INTERVAL" > "${logFile}.gc"\nexec "${CORE}" "$@"\n`;
   fs.writeFileSync(wrappedCore, script, { mode: 0o755 });
   return { thin, logFile };
 }
@@ -132,7 +132,7 @@ describe("Wave 29: direct thin-client daemon spawn and deferred command load", (
     const cdp = startFakeCdp();
     const data = makeTempDir("ardia-w29-");
     const build = "0.0.0.dev0+wave29test";
-    const env = { ARDIA_DATA_DIR: data, ARDIA_BROWSE_BUILD: build };
+    const env = { ARDIA_DATA_DIR: data, ARDIA_BROWSE_BUILD: build, BUN_GC_TIMER_INTERVAL: undefined };
     const key = sessionKey("", `port:${cdp.port}`, "direct1", build);
     const { thin, logFile } = makeWrappedThinBin();
     try {
@@ -144,6 +144,7 @@ describe("Wave 29: direct thin-client daemon spawn and deferred command load", (
 
       const calls = fs.readFileSync(logFile, "utf8").trim().split("\n");
       expect(calls).toEqual(["daemon"]);
+      expect(fs.readFileSync(`${logFile}.gc`, "utf8")).toBe("30000");
 
       const metaPath = path.join(data, "Browse", `${key}.json`);
       expect(fs.existsSync(metaPath)).toBe(true);
