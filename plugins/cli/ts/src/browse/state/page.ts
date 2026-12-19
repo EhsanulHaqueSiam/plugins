@@ -348,7 +348,11 @@ export class Page {
     try {
       await this.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     } catch (error) {
-      if (ignorable(error) || error instanceof Gated) return;
+      if (error instanceof Gated) return;
+      if (ignorable(error)) {
+        if (error instanceof OutcomeUnknown || error instanceof CdpTimeout) this.awake = true;
+        return;
+      }
       throw error;
     }
     this.awake = true;
@@ -929,7 +933,11 @@ export class Page {
           this.navigations += 1;
           this.state.noteNavigated(this.targetId, this.url);
           if (this.awake && this.canEmulateFocus() && this.session !== null) {
-            this.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+            this.send("Emulation.setFocusEmulationEnabled", { enabled: true }, {
+              guard: () => {
+                if (!this.awake) throw new Cancelled();
+              },
+            }).catch(() => {});
           }
         }
       }

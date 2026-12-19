@@ -7,7 +7,7 @@ import path from "node:path";
 import { dispatch } from "../src/browse/commands/all.ts";
 import { Ctx } from "../src/browse/commands/ctx.ts";
 import { showTab } from "../src/browse/commands/core.ts";
-import { Gated } from "../src/browse/daemon-errors.ts";
+import { Gated, OutcomeUnknown } from "../src/browse/daemon-errors.ts";
 import { State } from "../src/browse/state/state.ts";
 import { COMMAND_FLAGS } from "../src/browse/tables.ts";
 import { FakeBrowser } from "./m3/core-helpers.ts";
@@ -144,6 +144,77 @@ describe("focus emulation on Ardia's own endpoint", () => {
 
     const page = await state.page("T-OLD");
     expect(page.awake).toBe(false);
+  });
+
+  test("marks awake on unknown enable outcome so showTab still disables focus emulation", async () => {
+    const focusCalls: boolean[] = [];
+    const browser = new FakeBrowser((method, params) => {
+      if (method === "Emulation.setFocusEmulationEnabled") {
+        const enabled = Boolean(params["enabled"]);
+        focusCalls.push(enabled);
+        if (enabled) return new OutcomeUnknown("`Emulation.setFocusEmulationEnabled`", "timed out");
+        return {};
+      }
+      if (method === "Runtime.callFunctionOn" && String(params["functionDeclaration"] ?? "").includes("visibilityState")) {
+        return { result: { type: "boolean", value: false } };
+      }
+      if (method === "Target.getTargets") {
+        return { targetInfos: [{ targetId: "T-TIMEOUT", type: "page", url: "https://slow.example/", title: "Slow" }] };
+      }
+      return undefined;
+    });
+
+    const state = ardiaState(browser);
+    state.opened.add("T-TIMEOUT");
+    state.targetInfos.set("T-TIMEOUT", { targetId: "T-TIMEOUT", type: "page", url: "https://slow.example/", title: "Slow" });
+
+    const page = await state.page("T-TIMEOUT");
+    expect(page.awake).toBe(true);
+    expect(focusCalls).toEqual([true]);
+
+    await showTab(new Ctx(state, {}, "/", {}, null, "tab"), page);
+    expect(page.awake).toBe(false);
+    expect(focusCalls).toEqual([true, false]);
+  });
+
+  test("cancels queued navigation focus re-assertion if releaseAwake runs before dispatch", async () => {
+    const focusCalls: boolean[] = [];
+    let releaseBusy!: () => void;
+    let delayBusy = false;
+    const browser = new FakeBrowser((method, params) => {
+      if (method === "Emulation.setFocusEmulationEnabled") {
+        focusCalls.push(Boolean(params["enabled"]));
+        return {};
+      }
+      if (method === "Runtime.evaluate" && delayBusy) {
+        delayBusy = false;
+        return new Promise((resolve) => {
+          releaseBusy = () => resolve({ result: { type: "number", value: 1 } });
+        });
+      }
+      return undefined;
+    });
+
+    const state = ardiaState(browser);
+    state.opened.add("T-RACE");
+    state.targetInfos.set("T-RACE", { targetId: "T-RACE", type: "page", url: "https://race.example/", title: "Race" });
+
+    const page = await state.page("T-RACE");
+    expect(page.awake).toBe(true);
+    expect(focusCalls).toEqual([true]);
+
+    page.unansweredAt = performance.now() / 1000;
+    delayBusy = true;
+    page.onEvent("Page.frameNavigated", {
+      frame: { id: "FRAME-MAIN", loaderId: "LOADER-2", url: "https://race.example/next" },
+    });
+    await Bun.sleep(10);
+    await page.releaseAwake();
+    releaseBusy();
+    await Bun.sleep(10);
+
+    expect(page.awake).toBe(false);
+    expect(focusCalls).toEqual([true, false]);
   });
 });
 
